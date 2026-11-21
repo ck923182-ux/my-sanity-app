@@ -1,6 +1,6 @@
 "use server";
 
-import { client } from "@/lib/sanity";
+import { writeClient } from "@/lib/sanity-write";
 import { z } from "zod";
 
 const ContactSchema = z.object({
@@ -40,7 +40,7 @@ export async function FormEntry(prevState: FormState,formData: FormData
   }
 
   try {
-    await client.create({
+    await writeClient.create({
       _type: "form",
       formName: "Contact Form Entry",
       firstname: validated.data.firstName,
@@ -63,8 +63,7 @@ export async function FormEntry(prevState: FormState,formData: FormData
 
 export async function FormcEntryUpdate() {
   try {
-    const result = await client
-      .patch("Goo4u87ddslAuTxQldpUV8")
+    const result = await writeClient.patch("Goo4u87ddslAuTxQldpUV8")
       .set({
         formName: "update the contact fomr 2 ck",
       })
@@ -85,7 +84,7 @@ export async function FormcEntryUpdate() {
 
 export async function deleteEntry() {
   try {
-    const result = await client.delete("Goo4u87ddslAuTxQldpUV8");
+    const result = await writeClient.delete("Goo4u87ddslAuTxQldpUV8");
     console.log("delete form entry data" + result);
   } catch (error) {
     console.log(error);

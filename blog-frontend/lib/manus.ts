@@ -1,10 +1,5 @@
-// lib/manus.ts
-//
-// Thin wrapper around the Manus API v2 (https://open.manus.ai/docs/v2).
-// Manus tasks are ASYNC — task.create returns immediately with a task_id,
-// the agent runs in the background, and you poll task.listMessages (or use
-// a webhook) until a `structured_output_result` event appears.
 
+import "server-only";
 const MANUS_BASE_URL = "https://api.manus.ai/v2";
 
 function manusHeaders(): HeadersInit {

@@ -1,6 +1,6 @@
 
 import { NextResponse } from "next/server"
-import { client } from "@/lib/sanity"
+import { writeClient } from "@/lib/sanity-write";
 import { monitorApi } from "@/agent/runtime/api-monitor"
 import { getAdminSession } from "@/auth/guards";
 
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
       const result = await operations.measure(
         "sanity.patch.commit",
         async () => {
-          return await client
+          return await writeClient
             .patch(id)
             .set({ title })
             .commit()

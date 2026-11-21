@@ -1,15 +1,4 @@
 "use server";
-
-// app/admin/generate/actions.ts
-//
-// Server Actions backing the AI Content Generator form. These run only on
-// the server (Next.js strips them from the client bundle), so unlike the
-// /api/generate routes, no shared secret is needed here - the action can
-// only be invoked from this page's own submitted form/fetch, not called
-// directly by an outside client. Swap in a real session check (e.g. via
-// next-auth's auth()) once you have authentication wired up, so only
-// logged-in authors reach this page in the first place.
-
 import { createManusTask, pollManusTask } from "@/lib/manus";
 import { requireAdmin } from "@/auth/guards";
 import {

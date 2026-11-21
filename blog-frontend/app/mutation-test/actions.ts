@@ -1,13 +1,13 @@
 "use server";
 
-import { client } from "@/lib/sanity";
+import { writeClient } from "@/lib/sanity-write";
 import { ftruncate } from "fs";
 import { title } from "process";
 import { success } from "zod";
 
 export async function createPost() {
   try {
-    const result = await client.create({
+    const result = await writeClient.create({
       _type: "post",
       title: "My First Mutation Post",
 
@@ -39,7 +39,7 @@ export async function createPost() {
 
 export async function updatePost() {
   try {
-    const result = await client
+    const result = await writeClient
       .patch("Goo4u87ddslAuTxQlXsGSm")
       .set({
         title: "Learning Sanity Mutations",
@@ -58,7 +58,7 @@ export async function updatePost() {
 
 export async function deletePost() {
   try {
-    const result = await client.delete("Goo4u87ddslAuTxQlXsGSm"); 
+    const result = await writeClient.delete("Goo4u87ddslAuTxQlXsGSm"); 
     console.log("Deleted Document:", result);
     return result;
   }catch (error) {

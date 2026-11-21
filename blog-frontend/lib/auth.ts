@@ -1,8 +1,7 @@
 
 import { betterAuth } from "better-auth";
 import { admin as adminPlugin } from "better-auth/plugins";
-
-import { db } from "@/agent/runtime/database";
+import { postgres } from "@/agent/runtime/postgres";
 import { ac, admin, user } from "@/auth/permissions";
 
 const secret = process.env.BETTER_AUTH_SECRET;
@@ -14,7 +13,7 @@ if (!secret || secret.length < 32) {
 }
 
 export const auth = betterAuth({
-  database: db,
+database: postgres,
 
   secret,
 

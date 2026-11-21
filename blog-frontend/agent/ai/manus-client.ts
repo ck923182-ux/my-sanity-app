@@ -1,4 +1,4 @@
-
+import "server-only";
 const MANUS_BASE_URL = "https://api.manus.ai/v2";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
