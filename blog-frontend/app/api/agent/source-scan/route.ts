@@ -86,7 +86,7 @@ export const GET = withApiMonitoring(async (request: Request) => {
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "source-scan",
       10,

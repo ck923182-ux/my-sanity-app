@@ -29,7 +29,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "investigations",
       120,
@@ -54,7 +54,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       );
     }
 
-    const investigations = getInvestigations();
+  const investigations = await getInvestigations();
 
     return NextResponse.json({
       success: true,

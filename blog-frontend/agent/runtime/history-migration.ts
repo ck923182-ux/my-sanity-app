@@ -1,7 +1,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { db } from "@/agent/runtime/database";
+import { postgres } from "@/agent/runtime/postgres";
 
 const ISSUES_FILE = path.resolve(
   process.cwd(),
@@ -87,35 +87,27 @@ function requiredNumber(
   return value;
 }
 
-export function migrateLegacyHistory(): void {
-  const migrate = db.transaction(() => {
-    const completed = db
-      .prepare(
-        `SELECT migration_id
-         FROM agent_history_migrations
-         WHERE migration_id = ?`,
-      )
-      .get(MIGRATION_ID);
+export async function migrateLegacyHistory(): Promise<void> {
+  const client = await postgres.connect();
 
-    if (completed) {
+  try {
+    await client.query("BEGIN");
+
+    const completed = await client.query(
+      `SELECT migration_id
+       FROM agent_history_migrations
+       WHERE migration_id = $1`,
+      [MIGRATION_ID],
+    );
+
+    if (completed.rowCount && completed.rowCount > 0) {
+      await client.query("COMMIT");
       return;
     }
 
     // Read and validate both sources before inserting any records.
-    // Any error aborts the SQLite transaction.
     const issues = readJsonArray(ISSUES_FILE);
     const investigations = readJsonArray(INVESTIGATIONS_FILE);
-
-    const insertIssue = db.prepare(`
-      INSERT OR IGNORE INTO agent_issues (
-        id,
-        fingerprint,
-        status,
-        latest_investigation_id,
-        last_detected_at,
-        record_json
-      ) VALUES (?, ?, ?, ?, ?, ?)
-    `);
 
     for (const issue of issues) {
       const id = requiredString(issue, "id", "issue");
@@ -136,26 +128,26 @@ export function migrateLegacyHistory(): void {
         "issue",
       );
 
-      insertIssue.run(
-        id,
-        fingerprint,
-        status,
-        latestInvestigationId,
-        lastDetectedAt,
-        JSON.stringify(issue),
+      await client.query(
+        `INSERT INTO agent_issues (
+          id,
+          fingerprint,
+          status,
+          latest_investigation_id,
+          last_detected_at,
+          record_json
+        ) VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (id) DO NOTHING`,
+        [
+          id,
+          fingerprint,
+          status,
+          latestInvestigationId,
+          lastDetectedAt,
+          JSON.stringify(issue),
+        ],
       );
     }
-
-    const insertInvestigation = db.prepare(`
-      INSERT OR IGNORE INTO agent_investigations (
-        id,
-        task_id,
-        api_path,
-        status,
-        created_at,
-        record_json
-      ) VALUES (?, ?, ?, ?, ?, ?)
-    `);
 
     for (const investigation of investigations) {
       const id = requiredString(
@@ -187,23 +179,41 @@ export function migrateLegacyHistory(): void {
         );
       }
 
-      insertInvestigation.run(
-        id,
-        taskId ?? null,
-        apiPath,
-        status,
-        createdAt,
-        JSON.stringify(investigation),
+      await client.query(
+        `INSERT INTO agent_investigations (
+          id,
+          task_id,
+          api_path,
+          status,
+          created_at,
+          record_json
+        ) VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (id) DO NOTHING`,
+        [
+          id,
+          taskId ?? null,
+          apiPath,
+          status,
+          createdAt,
+          JSON.stringify(investigation),
+        ],
       );
     }
 
-    db.prepare(`
-      INSERT INTO agent_history_migrations (
+    await client.query(
+      `INSERT INTO agent_history_migrations (
         migration_id,
         completed_at
-      ) VALUES (?, ?)
-    `).run(MIGRATION_ID, Date.now());
-  });
+      ) VALUES ($1, $2)
+      ON CONFLICT (migration_id) DO NOTHING`,
+      [MIGRATION_ID, Date.now()],
+    );
 
-  migrate();
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }

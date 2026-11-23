@@ -1,3 +1,4 @@
+
 import { getInvestigations } from "@/agent/investigation-store";
 
 import {
@@ -24,9 +25,9 @@ export type { AutomaticInvestigationDecision } from "@/agent/automatic-investiga
 const COOLDOWN_MS = 10 * 60 * 1000;
 const MIN_REQUESTS = 3;
 
-export function shouldAutomaticallyInvestigate(
+export async function shouldAutomaticallyInvestigate(
   health: ApiHealthResult,
-): AutomaticInvestigationDecision {
+): Promise<AutomaticInvestigationDecision> {
   const normalizedPath = resolveApiRoute(health.path) ?? health.path;
 
   // Excluded routes and insufficient traffic need no store reads.
@@ -37,7 +38,9 @@ export function shouldAutomaticallyInvestigate(
     return evaluateAutomaticInvestigation(health);
   }
 
-  const activeIssue = getIssues().some((issue) => {
+  const issues = await getIssues();
+
+const activeIssue = issues.some((issue) => {
     const issuePath = resolveApiRoute(issue.apiPath) ?? issue.apiPath;
 
     return issuePath === normalizedPath && issue.status === "investigating";
@@ -45,7 +48,9 @@ export function shouldAutomaticallyInvestigate(
 
   const now = Date.now();
 
-  const recentInvestigation = getInvestigations().some((investigation) => {
+  const investigations = await getInvestigations();
+
+  const recentInvestigation = investigations.some((investigation) => {
     const investigationPath =
       resolveApiRoute(investigation.apiPath) ?? investigation.apiPath;
 
@@ -73,9 +78,11 @@ export async function triggerAutomaticInvestigation(
     return;
   }
 
-  const matchingLogs = getRequestLogs()
-    .filter((log) => (resolveApiRoute(log.path) ?? log.path) === normalizedPath)
-    .sort((a, b) => b.timestamp - a.timestamp);
+  const allLogs = await getRequestLogs();
+
+const matchingLogs = allLogs
+  .filter((log) => (resolveApiRoute(log.path) ?? log.path) === normalizedPath)
+  .sort((a, b) => b.timestamp - a.timestamp);
 
   const latestMatchingLog = matchingLogs[0];
 
@@ -92,7 +99,7 @@ export async function triggerAutomaticInvestigation(
     return;
   }
 
-  const health = analyzeRecentApiHealth(normalizedPath);
+  const health = await analyzeRecentApiHealth(normalizedPath);
 
   if (!health) {
     return;

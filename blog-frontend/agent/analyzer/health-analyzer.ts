@@ -1,6 +1,7 @@
+
 import { getRequestLogs } from "@/agent/store";
 import { resolveApiRoute } from "@/agent/runtime/route-matcher";
-import type { ApiRequestLog } from "@/agent/types";
+
 export type HealthStatus = "healthy" | "warning" | "critical";
 
 export interface HealthIssue {
@@ -25,13 +26,15 @@ export interface ApiHealthResult {
   issues: HealthIssue[];
 }
 
-export function analyzeApiHealth(
+export async function analyzeApiHealth(
   path: string,
   method?: string,
-): ApiHealthResult | null {
+): Promise<ApiHealthResult | null> {
   const normalizedPath = resolveApiRoute(path) ?? path;
 
-  const logs = getRequestLogs().filter((log) => {
+  const allLogs = await getRequestLogs();
+
+  const logs = allLogs.filter((log) => {
     const normalizedLogPath = resolveApiRoute(log.path) ?? log.path;
 
     if (normalizedLogPath !== normalizedPath) return false;
@@ -143,13 +146,15 @@ export function analyzeApiHealth(
 
 const AUTOMATION_WINDOW_SIZE = 10;
 
-export function analyzeRecentApiHealth(
+export async function analyzeRecentApiHealth(
   path: string,
   method?: string,
-): ApiHealthResult | null {
+): Promise<ApiHealthResult | null> {
   const normalizedPath = resolveApiRoute(path) ?? path;
 
-  const logs = getRequestLogs()
+  const allLogs = await getRequestLogs();
+
+  const logs = allLogs
     .filter((log) => {
       const normalizedLogPath =
         resolveApiRoute(log.path) ?? log.path;

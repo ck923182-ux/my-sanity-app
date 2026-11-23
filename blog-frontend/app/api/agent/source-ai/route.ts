@@ -160,7 +160,7 @@ export const POST = withApiMonitoring(async (request: Request) => {
       );
     }
 
-    const rateLimit = consumeRateLimit(session.user.id, "source-ai", 5, 60_000);
+    const rateLimit = await consumeRateLimit(session.user.id, "source-ai", 5, 60_000);
 
     if (!rateLimit.allowed) {
       return NextResponse.json(

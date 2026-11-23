@@ -31,7 +31,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "issues",
       120,
@@ -56,7 +56,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       );
     }
 
-    const issues = getIssues();
+    const issues = await getIssues();
 
     const open = issues.filter((issue) => issue.status === "open").length;
 

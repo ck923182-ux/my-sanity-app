@@ -1,5 +1,8 @@
 
-import { db } from "@/agent/runtime/database";
+import "server-only";
+
+import type { PoolClient } from "@neondatabase/serverless";
+import { postgres } from "@/agent/runtime/postgres";
 
 export type IssueStatus = "open" | "investigating" | "resolved";
 export type IssuePriority = "high" | "medium" | "low";
@@ -45,20 +48,32 @@ type IssueRow = {
   record_json: string;
 };
 
+type PostgresClient = PoolClient;
+
 function readIssueRow(row: IssueRow): IssueHistoryRecord {
   return JSON.parse(row.record_json) as IssueHistoryRecord;
 }
 
-function getAllIssues(): IssueHistoryRecord[] {
-  const rows = db
-    .prepare("SELECT id, record_json FROM agent_issues")
-    .all() as IssueRow[];
+async function getAllIssues(
+  client?: PostgresClient,
+): Promise<IssueHistoryRecord[]> {
+  const result = client
+    ? await client.query<IssueRow>(
+        "SELECT id, record_json FROM agent_issues",
+      )
+    : await postgres.query<IssueRow>(
+        "SELECT id, record_json FROM agent_issues",
+      );
 
-  return rows.map(readIssueRow);
+  return result.rows.map(readIssueRow);
 }
 
-function saveIssue(issue: IssueHistoryRecord): void {
-  db.prepare(`
+async function saveIssue(
+  client: PostgresClient,
+  issue: IssueHistoryRecord,
+): Promise<void> {
+  await client.query(
+    `
     INSERT INTO agent_issues (
       id,
       fingerprint,
@@ -67,20 +82,22 @@ function saveIssue(issue: IssueHistoryRecord): void {
       last_detected_at,
       record_json
     )
-    VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET
-      fingerprint = excluded.fingerprint,
-      status = excluded.status,
-      latest_investigation_id = excluded.latest_investigation_id,
-      last_detected_at = excluded.last_detected_at,
-      record_json = excluded.record_json
-  `).run(
-    issue.id,
-    issue.fingerprint,
-    issue.status,
-    issue.latestInvestigationId,
-    issue.lastDetectedAt,
-    JSON.stringify(issue),
+    VALUES ($1, $2, $3, $4, $5, $6)
+    ON CONFLICT (id) DO UPDATE SET
+      fingerprint = EXCLUDED.fingerprint,
+      status = EXCLUDED.status,
+      latest_investigation_id = EXCLUDED.latest_investigation_id,
+      last_detected_at = EXCLUDED.last_detected_at,
+      record_json = EXCLUDED.record_json
+    `,
+    [
+      issue.id,
+      issue.fingerprint,
+      issue.status,
+      issue.latestInvestigationId,
+      issue.lastDetectedAt,
+      JSON.stringify(issue),
+    ],
   );
 }
 
@@ -90,6 +107,7 @@ function createFingerprint(
   likelyCause?: string | null,
 ): string {
   const normalizedPath = apiPath.trim().toLowerCase();
+
   const normalizedProblem = (
     bottleneckName?.trim() ||
     likelyCause?.trim() ||
@@ -101,41 +119,71 @@ function createFingerprint(
   return `${normalizedPath}::${normalizedProblem}`;
 }
 
-function findIssueByInvestigationId(
+async function findIssueByInvestigationId(
   investigationId: string,
-): IssueHistoryRecord | undefined {
-  return getAllIssues().find(
+  client?: PostgresClient,
+): Promise<IssueHistoryRecord | undefined> {
+  const issues = await getAllIssues(client);
+
+  return issues.find(
     (issue) =>
       issue.latestInvestigationId === investigationId ||
       issue.investigationIds.includes(investigationId),
   );
 }
 
-export function getIssues(): IssueHistoryRecord[] {
-  return getAllIssues().sort(
+export async function getIssues(): Promise<IssueHistoryRecord[]> {
+  const issues = await getAllIssues();
+
+  return issues.sort(
     (a, b) => b.lastDetectedAt - a.lastDetectedAt,
   );
 }
 
-export function getIssueById(
+export async function getIssueById(
   id: string,
-): IssueHistoryRecord | undefined {
-  const row = db
-    .prepare(
-      "SELECT id, record_json FROM agent_issues WHERE id = ?",
-    )
-    .get(id) as IssueRow | undefined;
+): Promise<IssueHistoryRecord | undefined> {
+  const result = await postgres.query<IssueRow>(
+    `
+    SELECT id, record_json
+    FROM agent_issues
+    WHERE id = $1
+    `,
+    [id],
+  );
+
+  const row = result.rows[0];
 
   return row ? readIssueRow(row) : undefined;
 }
 
-export function updateIssueStatus(
+export async function updateIssueStatus(
   id: string,
   status: IssueStatus,
-): IssueHistoryRecord | null {
-  return db.transaction(() => {
-    const issue = getIssueById(id);
-    if (!issue) return null;
+): Promise<IssueHistoryRecord | null> {
+  const client = await postgres.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const result = await client.query<IssueRow>(
+      `
+      SELECT id, record_json
+      FROM agent_issues
+      WHERE id = $1
+      FOR UPDATE
+      `,
+      [id],
+    );
+
+    const row = result.rows[0];
+
+    if (!row) {
+      await client.query("COMMIT");
+      return null;
+    }
+
+    const issue = readIssueRow(row);
 
     const updated: IssueHistoryRecord = {
       ...issue,
@@ -143,20 +191,31 @@ export function updateIssueStatus(
       updatedAt: Date.now(),
     };
 
-    saveIssue(updated);
+    await saveIssue(client, updated);
+    await client.query("COMMIT");
+
     return updated;
-  }).immediate();
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-export function upsertIssue(input: {
+export async function upsertIssue(input: {
   apiPath: string;
   investigationId: string;
   priority?: IssuePriority;
   bottleneck?: IssueHistoryRecord["bottleneck"];
   rootCause?: IssueHistoryRecord["rootCause"];
   recommendation?: IssueHistoryRecord["recommendation"];
-}): IssueHistoryRecord {
-  return db.transaction(() => {
+}): Promise<IssueHistoryRecord> {
+  const client = await postgres.connect();
+
+  try {
+    await client.query("BEGIN");
+
     const now = Date.now();
 
     const fingerprint = createFingerprint(
@@ -165,11 +224,29 @@ export function upsertIssue(input: {
       input.rootCause?.likelyCause,
     );
 
-    const existing = getAllIssues().find(
-      (issue) => issue.fingerprint === fingerprint,
+    // Serialize concurrent upserts for the same fingerprint.
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [fingerprint],
     );
 
-    if (existing) {
+    const result = await client.query<IssueRow>(
+      `
+      SELECT id, record_json
+      FROM agent_issues
+      WHERE fingerprint = $1
+      ORDER BY last_detected_at DESC, id ASC
+      LIMIT 1
+      FOR UPDATE
+      `,
+      [fingerprint],
+    );
+
+    const existingRow = result.rows[0];
+
+    if (existingRow) {
+      const existing = readIssueRow(existingRow);
+
       const alreadyLinked = existing.investigationIds.includes(
         input.investigationId,
       );
@@ -205,7 +282,9 @@ export function upsertIssue(input: {
         updatedAt: now,
       };
 
-      saveIssue(updated);
+      await saveIssue(client, updated);
+      await client.query("COMMIT");
+
       return updated;
     }
 
@@ -231,41 +310,72 @@ export function upsertIssue(input: {
       updatedAt: now,
     };
 
-    saveIssue(issue);
+    await saveIssue(client, issue);
 
-    // Retain the newest 500 issues, matching the previous store limit.
-    db.prepare(`
+    // Retain the newest 500 issues.
+    await client.query(
+      `
       DELETE FROM agent_issues
       WHERE id IN (
-        SELECT id FROM agent_issues
+        SELECT id
+        FROM agent_issues
         ORDER BY last_detected_at DESC, id ASC
-        LIMIT -1 OFFSET ?
+        OFFSET $1
       )
-    `).run(MAX_ISSUES);
+      `,
+      [MAX_ISSUES],
+    );
+
+    await client.query("COMMIT");
 
     return issue;
-  }).immediate();
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-export function resolveIssue(
+export async function resolveIssue(
   id: string,
-): IssueHistoryRecord | null {
+): Promise<IssueHistoryRecord | null> {
   return updateIssueStatus(id, "resolved");
 }
 
-export function getIssueByInvestigationId(
+export async function getIssueByInvestigationId(
   investigationId: string,
-): IssueHistoryRecord | undefined {
+): Promise<IssueHistoryRecord | undefined> {
   return findIssueByInvestigationId(investigationId);
 }
 
-export function resolveIssueForInvestigation(
+export async function resolveIssueForInvestigation(
   id: string,
   investigationId: string,
-): IssueHistoryRecord | null {
-  return db.transaction(() => {
-    const issue = getIssueById(id);
-    if (!issue) return null;
+): Promise<IssueHistoryRecord | null> {
+  const client = await postgres.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    const result = await client.query<IssueRow>(
+      `
+      SELECT id, record_json
+      FROM agent_issues
+      WHERE id = $1
+      FOR UPDATE
+      `,
+      [id],
+    );
+
+    const row = result.rows[0];
+
+    if (!row) {
+      await client.query("COMMIT");
+      return null;
+    }
+
+    const issue = readIssueRow(row);
 
     if (
       issue.status !== "investigating" ||
@@ -278,6 +388,7 @@ export function resolveIssueForInvestigation(
         status: issue.status,
       });
 
+      await client.query("COMMIT");
       return null;
     }
 
@@ -287,25 +398,61 @@ export function resolveIssueForInvestigation(
       updatedAt: Date.now(),
     };
 
-    saveIssue(updated);
+    await saveIssue(client, updated);
+    await client.query("COMMIT");
+
     return updated;
-  }).immediate();
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
-export function updateIssueStatusForInvestigation(
+export async function updateIssueStatusForInvestigation(
   investigationId: string,
   status: IssueStatus,
-): IssueHistoryRecord | null {
-  return db.transaction(() => {
-    const issue = findIssueByInvestigationId(investigationId);
+): Promise<IssueHistoryRecord | null> {
+  const client = await postgres.connect();
 
-    if (!issue) {
+  try {
+    await client.query("BEGIN");
+
+    const found = await findIssueByInvestigationId(
+      investigationId,
+      client,
+    );
+
+    if (!found) {
       console.warn("ISSUE NOT FOUND FOR INVESTIGATION:", {
         investigationId,
         status,
       });
+
+      await client.query("COMMIT");
       return null;
     }
+
+    // Lock and re-read the issue before applying the transition.
+    const result = await client.query<IssueRow>(
+      `
+      SELECT id, record_json
+      FROM agent_issues
+      WHERE id = $1
+      FOR UPDATE
+      `,
+      [found.id],
+    );
+
+    const row = result.rows[0];
+
+    if (!row) {
+      await client.query("COMMIT");
+      return null;
+    }
+
+    const issue = readIssueRow(row);
 
     if (issue.latestInvestigationId !== investigationId) {
       console.warn("STALE INVESTIGATION STATUS UPDATE SKIPPED:", {
@@ -314,24 +461,27 @@ export function updateIssueStatusForInvestigation(
         latestInvestigationId: issue.latestInvestigationId,
         requestedStatus: status,
       });
+
+      await client.query("COMMIT");
       return null;
     }
 
-    // Do not let an investigation overwrite a manual or later lifecycle change.
-if (
-  (status === "investigating" && issue.status === "resolved") ||
-  (status === "open" && issue.status !== "investigating") ||
-  status === "resolved"
-) {
-  console.warn("INVALID INVESTIGATION STATUS TRANSITION SKIPPED:", {
-    issueId: issue.id,
-    investigationId,
-    currentStatus: issue.status,
-    requestedStatus: status,
-  });
+    // Preserve the existing investigation lifecycle guards.
+    if (
+      (status === "investigating" && issue.status === "resolved") ||
+      (status === "open" && issue.status !== "investigating") ||
+      status === "resolved"
+    ) {
+      console.warn("INVALID INVESTIGATION STATUS TRANSITION SKIPPED:", {
+        issueId: issue.id,
+        investigationId,
+        currentStatus: issue.status,
+        requestedStatus: status,
+      });
 
-  return null;
-}
+      await client.query("COMMIT");
+      return null;
+    }
 
     const updated: IssueHistoryRecord = {
       ...issue,
@@ -339,7 +489,14 @@ if (
       updatedAt: Date.now(),
     };
 
-    saveIssue(updated);
+    await saveIssue(client, updated);
+    await client.query("COMMIT");
+
     return updated;
-  }).immediate();
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }

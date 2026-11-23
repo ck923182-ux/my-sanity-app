@@ -46,7 +46,7 @@ export const GET = withApiMonitoring(async (
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "health-ai-poll",
       30,

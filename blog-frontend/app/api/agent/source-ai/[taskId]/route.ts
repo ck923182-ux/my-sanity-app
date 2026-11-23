@@ -38,7 +38,7 @@ export const GET = withApiMonitoring(async (
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "source-ai-poll",
       30,

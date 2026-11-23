@@ -1,56 +1,107 @@
-
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { loadEnvConfig } from "@next/env";
 
 async function main() {
-  const tempDirectory = fs.mkdtempSync(
-    path.join(os.tmpdir(), "issue-rollback-test-"),
-  );
+  loadEnvConfig(process.cwd());
 
-  process.env.AGENT_DATABASE_PATH = path.join(
-    tempDirectory,
-    "test.sqlite",
-  );
+  const testDatabaseUrl = process.env.AGENT_TEST_DATABASE_URL;
+  const productionDatabaseUrl = process.env.DATABASE_URL;
 
-  let db:
-    | typeof import("../agent/runtime/database").db
-    | undefined;
+  if (!testDatabaseUrl || !productionDatabaseUrl) {
+    throw new Error(
+      "Both AGENT_TEST_DATABASE_URL and DATABASE_URL must be configured.",
+    );
+  }
+
+  const testEndpoint = new URL(testDatabaseUrl).hostname;
+  const productionEndpoint = new URL(productionDatabaseUrl).hostname;
+
+  if (testEndpoint === productionEndpoint) {
+    throw new Error(
+      "Safety check failed: test and production database endpoints must differ.",
+    );
+  }
+
+  process.env.DATABASE_URL = testDatabaseUrl;
+
+  const suffix = randomUUID().replace(/-/g, "");
+  const prefix = `/api/issue-rollback-${suffix}-`;
+  const triggerName = `fail_issue_cleanup_${suffix}`;
+  const functionName = `fail_issue_cleanup_fn_${suffix}`;
+
+  let postgres: typeof import("../agent/runtime/postgres").postgres | undefined;
+
+  let functionCreated = false;
+  let triggerCreated = false;
 
   try {
-    const database = await import("../agent/runtime/database");
-    db = database.db;
+    const database = await import("../agent/runtime/postgres");
+    postgres = database.postgres;
 
-    const { upsertIssue, getIssues } = await import(
-      "../agent/issue-store"
+    const { upsertIssue, getIssues } = await import("../agent/issue-store");
+
+    // Snapshot all existing issues so we can verify their data remains unchanged.
+    const originalIssues = await getIssues();
+    const originalIssueSnapshots = new Map(
+      originalIssues.map((issue) => [issue.id, JSON.stringify(issue)]),
     );
 
-    // Seed the database with the maximum allowed 500 issues.
-    for (let i = 1; i <= 500; i++) {
-      upsertIssue({
-        apiPath: `/api/test-seed-${i}`,
-        investigationId: `seed-investigation-${i}`,
+    const countBefore = originalIssues.length;
+
+    if (countBefore > 500) {
+      throw new Error(
+        "Unexpected issue count: the issue store exceeds its 500-record limit.",
+      );
+    }
+
+    // Fill the store to exactly 500 using unique test paths.
+    const seedCount = 500 - countBefore;
+
+    for (let i = 1; i <= seedCount; i++) {
+      await upsertIssue({
+        apiPath: `${prefix}seed-${i}`,
+        investigationId: `rollback-seed-${suffix}-${i}`,
         priority: "medium",
       });
     }
 
-    const countBefore = getIssues().length;
+    const countBeforeFailure = (await getIssues()).length;
 
-    // Force cleanup to fail when the 501st issue is inserted.
-    db.exec(`
-      CREATE TRIGGER fail_issue_cleanup
-      BEFORE DELETE ON agent_issues
+    if (countBeforeFailure !== 500) {
+      throw new Error(
+        `Expected 500 issues before failure, received ${countBeforeFailure}.`,
+      );
+    }
+
+    // Create a trigger that forces the retention DELETE to fail.
+    await postgres.query(`
+      CREATE OR REPLACE FUNCTION "${functionName}"()
+      RETURNS trigger
+      LANGUAGE plpgsql
+      AS $$
       BEGIN
-        SELECT RAISE(ABORT, 'EXPECTED ISSUE CLEANUP FAILURE');
+        RAISE EXCEPTION 'EXPECTED ISSUE CLEANUP FAILURE';
       END;
+      $$;
     `);
+
+    functionCreated = true;
+
+    await postgres.query(`
+      CREATE TRIGGER "${triggerName}"
+      BEFORE DELETE ON agent_issues
+      FOR EACH ROW
+      EXECUTE FUNCTION "${functionName}"();
+    `);
+
+    triggerCreated = true;
 
     let transactionFailed = false;
 
     try {
-      upsertIssue({
-        apiPath: "/api/test-rollback",
-        investigationId: "test-investigation-501",
+      await upsertIssue({
+        apiPath: `${prefix}rollback`,
+        investigationId: `rollback-investigation-${suffix}`,
         priority: "high",
         bottleneck: {
           name: "Database query",
@@ -62,29 +113,33 @@ async function main() {
       transactionFailed = true;
 
       console.log("EXPECTED ISSUE TRANSACTION FAILURE:", {
-        errorName:
-          error instanceof Error ? error.name : "UnknownError",
+        errorName: error instanceof Error ? error.name : "UnknownError",
       });
     }
 
-    const issuesAfterFailure = getIssues();
+    const issuesAfterFailure = await getIssues();
 
-    const originalIssuesPreserved =
-      issuesAfterFailure.length === 500 &&
-      issuesAfterFailure.some(
-        (issue) => issue.apiPath === "/api/test-seed-1",
-      ) &&
-      issuesAfterFailure.some(
-        (issue) => issue.apiPath === "/api/test-seed-500",
+    // Verify every original issue still exists with identical data.
+    const originalIssuesPreserved = Array.from(
+      originalIssueSnapshots.entries(),
+    ).every(([id, snapshot]) => {
+      const currentIssue = issuesAfterFailure.find((issue) => issue.id === id);
+
+      return (
+        currentIssue !== undefined && JSON.stringify(currentIssue) === snapshot
       );
+    });
+
+    const countPreserved = issuesAfterFailure.length === 500;
 
     const newIssueRolledBack = !issuesAfterFailure.some(
-      (issue) => issue.apiPath === "/api/test-rollback",
+      (issue) => issue.apiPath === `${prefix}rollback`,
     );
 
     const passed =
       transactionFailed &&
       originalIssuesPreserved &&
+      countPreserved &&
       newIssueRolledBack;
 
     console.log("\n--- ISSUE TRANSACTION ROLLBACK TEST ---");
@@ -92,8 +147,11 @@ async function main() {
     console.log({
       transactionFailed,
       originalIssuesPreserved,
+      countPreserved,
       newIssueRolledBack,
       countBefore,
+      seedCount,
+      countBeforeFailure,
       countAfter: issuesAfterFailure.length,
       result: passed ? "PASS" : "FAIL",
     });
@@ -102,18 +160,47 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    if (db?.open) {
-      db.close();
-    }
+    if (postgres) {
+      if (triggerCreated) {
+        await postgres
+          .query(`DROP TRIGGER IF EXISTS "${triggerName}" ON agent_issues`)
+          .catch(() => {
+            process.exitCode = 1;
+            console.error("Failed to remove temporary test trigger.");
+          });
+      }
 
-    fs.rmSync(tempDirectory, {
-      recursive: true,
-      force: true,
-    });
+      if (functionCreated) {
+        await postgres
+          .query(`DROP FUNCTION IF EXISTS "${functionName}"()`)
+          .catch(() => {
+            process.exitCode = 1;
+            console.error("Failed to remove temporary trigger function.");
+          });
+      }
+
+      // Delete only records created by this test.
+      await postgres
+        .query(
+          `DELETE FROM agent_issues
+   WHERE record_json::jsonb ->> 'apiPath' LIKE $1`,
+          [`${prefix}%`],
+        )
+        .catch(() => {
+          process.exitCode = 1;
+          console.error("Failed to clean up test issues.");
+        });
+
+      await postgres.end();
+    }
   }
 }
 
 main().catch((error) => {
-  console.error("TEST EXECUTION FAILED:", error);
+  console.error("TEST EXECUTION FAILED:", {
+    errorName: error instanceof Error ? error.name : "UnknownError",
+    message: error instanceof Error ? error.message : "Unknown error",
+  });
+
   process.exitCode = 1;
 });

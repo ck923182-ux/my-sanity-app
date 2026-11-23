@@ -10,7 +10,9 @@ type InvestigationRunnerDependencies<T> = {
 
   decide: (
     health: ApiHealthResult,
-  ) => AutomaticInvestigationDecision;
+  ) =>
+    | AutomaticInvestigationDecision
+    | Promise<AutomaticInvestigationDecision>;
 
   startInvestigation: (apiPath: string) => Promise<T>;
 };
@@ -38,7 +40,7 @@ export async function runAutomaticInvestigation<T>(
     };
   }
 
-  const decision = dependencies.decide(health);
+  const decision = await dependencies.decide(health);
 
   if (!decision.shouldInvestigate) {
     return {

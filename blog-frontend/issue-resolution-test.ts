@@ -1,135 +1,172 @@
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { loadEnvConfig } from "@next/env";
 
-import { db } from "./agent/runtime/database";
+async function main() {
+  loadEnvConfig(process.cwd());
 
-import {
-  resolveIssueForInvestigation,
-  upsertIssue,
-  getIssueById,
-  updateIssueStatusForInvestigation,
-} from "./agent/issue-store";
+  const testDatabaseUrl = process.env.AGENT_TEST_DATABASE_URL;
+  const productionDatabaseUrl = process.env.DATABASE_URL;
 
-function resetIssues() {
-  db.prepare("DELETE FROM agent_issues").run();
-}
-
-function test(name: string, run: () => void) {
-  try {
-    run();
-    console.log(`PASS: ${name}`);
-  } catch (error) {
-    console.error(`FAIL: ${name}`);
-    throw error;
+  if (!testDatabaseUrl || !productionDatabaseUrl) {
+    throw new Error(
+      "Both AGENT_TEST_DATABASE_URL and DATABASE_URL must be configured.",
+    );
   }
-}
 
-try {
-  resetIssues();
+  const testEndpoint = new URL(testDatabaseUrl).hostname;
+  const productionEndpoint = new URL(productionDatabaseUrl).hostname;
 
-  const issue = upsertIssue({
-    apiPath: "/api/test-resolution",
-    investigationId: "investigation-current",
-    bottleneck: {
-      name: "Database query",
-      duration: 2500,
-      percentage: 80,
-    },
-  });
+  if (testEndpoint === productionEndpoint) {
+    throw new Error(
+      "Safety check failed: test and production database endpoints must differ.",
+    );
+  }
 
-  updateIssueStatusForInvestigation(
-    "investigation-current",
-    "investigating",
-  );
+  process.env.DATABASE_URL = testDatabaseUrl;
 
-  test("current investigation can resolve its issue", () => {
-    const resolved = resolveIssueForInvestigation(
+  const suffix = randomUUID().replace(/-/g, "");
+  const currentPath = `/api/test-resolution-${suffix}`;
+  const stalePath = `/api/test-stale-resolution-${suffix}`;
+
+  let postgres:
+    | typeof import("./agent/runtime/postgres").postgres
+    | undefined;
+
+  try {
+    const database = await import("./agent/runtime/postgres");
+    postgres = database.postgres;
+
+    const {
+      resolveIssueForInvestigation,
+      upsertIssue,
+      getIssueById,
+      updateIssueStatusForInvestigation,
+    } = await import("./agent/issue-store");
+
+    const currentInvestigation = `investigation-current-${suffix}`;
+    const oldInvestigation = `investigation-old-${suffix}`;
+    const newInvestigation = `investigation-new-${suffix}`;
+
+    const issue = await upsertIssue({
+      apiPath: currentPath,
+      investigationId: currentInvestigation,
+      bottleneck: {
+        name: "Database query",
+        duration: 2500,
+        percentage: 80,
+      },
+    });
+
+    await updateIssueStatusForInvestigation(
+      currentInvestigation,
+      "investigating",
+    );
+
+    const resolved = await resolveIssueForInvestigation(
       issue.id,
-      "investigation-current",
+      currentInvestigation,
     );
 
     assert.equal(resolved?.status, "resolved");
-  });
+    console.log("PASS: current investigation can resolve its issue");
 
-  resetIssues();
+    const staleIssue = await upsertIssue({
+      apiPath: stalePath,
+      investigationId: oldInvestigation,
+      bottleneck: {
+        name: "Slow query",
+        duration: 3000,
+        percentage: 75,
+      },
+    });
 
-  const staleIssue = upsertIssue({
-    apiPath: "/api/test-stale-resolution",
-    investigationId: "investigation-old",
-    bottleneck: {
-      name: "Slow query",
-      duration: 3000,
-      percentage: 75,
-    },
-  });
-
-  updateIssueStatusForInvestigation(
-    "investigation-old",
-    "investigating",
-  );
-
-  // A newer investigation becomes the owner of the issue.
-  upsertIssue({
-    apiPath: "/api/test-stale-resolution",
-    investigationId: "investigation-new",
-    bottleneck: {
-      name: "Slow query",
-      duration: 3000,
-      percentage: 75,
-    },
-  });
-
-  updateIssueStatusForInvestigation(
-    "investigation-new",
-    "investigating",
-  );
-
-  test("older investigation cannot resolve a newer issue", () => {
-    const resolved = resolveIssueForInvestigation(
-      staleIssue.id,
-      "investigation-old",
+    await updateIssueStatusForInvestigation(
+      oldInvestigation,
+      "investigating",
     );
 
-    assert.equal(resolved, null);
+    // A newer investigation becomes the owner of the issue.
+    await upsertIssue({
+      apiPath: stalePath,
+      investigationId: newInvestigation,
+      bottleneck: {
+        name: "Slow query",
+        duration: 3000,
+        percentage: 75,
+      },
+    });
 
-    const current = getIssueById(staleIssue.id);
+    await updateIssueStatusForInvestigation(
+      newInvestigation,
+      "investigating",
+    );
+
+    const staleResolution = await resolveIssueForInvestigation(
+      staleIssue.id,
+      oldInvestigation,
+    );
+
+    assert.equal(staleResolution, null);
+
+    const current = await getIssueById(staleIssue.id);
 
     assert.equal(
       current?.latestInvestigationId,
-      "investigation-new",
+      newInvestigation,
     );
-
     assert.equal(current?.status, "investigating");
-  });
 
-  test("already-resolved issue cannot be resolved again", () => {
-    const resolved = resolveIssueForInvestigation(
-      staleIssue.id,
-      "investigation-new",
+    console.log(
+      "PASS: older investigation cannot resolve a newer issue",
     );
 
-    assert.equal(resolved?.status, "resolved");
-
-    const repeated = resolveIssueForInvestigation(
+    const latestResolution = await resolveIssueForInvestigation(
       staleIssue.id,
-      "investigation-new",
+      newInvestigation,
     );
 
-    assert.equal(repeated, null);
-  });
+    assert.equal(latestResolution?.status, "resolved");
 
-  test("missing issue is rejected", () => {
-    const result = resolveIssueForInvestigation(
+    const repeatedResolution = await resolveIssueForInvestigation(
+      staleIssue.id,
+      newInvestigation,
+    );
+
+    assert.equal(repeatedResolution, null);
+
+    console.log(
+      "PASS: already-resolved issue cannot be resolved again",
+    );
+
+    const missingIssue = await resolveIssueForInvestigation(
       "missing-issue-id",
-      "investigation-current",
+      currentInvestigation,
     );
 
-    assert.equal(result, null);
-  });
+    assert.equal(missingIssue, null);
 
-  console.log("\nAll 4 issue-resolution tests passed.");
-} finally {
-  // Clean only the isolated test database.
-  resetIssues();
-  db.close();
+    console.log("PASS: missing issue is rejected");
+
+    console.log("\nAll 4 issue-resolution tests passed.");
+  } finally {
+    if (postgres) {
+      await postgres
+        .query(
+          "DELETE FROM agent_issues WHERE api_path = $1 OR api_path = $2",
+          [currentPath, stalePath],
+        )
+        .catch((error) => {
+          console.error("Test-record cleanup failed:", error);
+        });
+
+      await postgres.end();
+    }
+  }
 }
+
+main().catch((error) => {
+  console.error("Issue-resolution test failed:", error);
+  process.exitCode = 1;
+});

@@ -1,19 +1,45 @@
 
-import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { loadEnvConfig } from "@next/env";
 
 async function main() {
-  const testDir = mkdtempSync(join(tmpdir(), "agent-lifecycle-"));
-  process.env.AGENT_DATABASE_PATH = join(
-    testDir,
-    "agent-monitoring.sqlite",
-  );
+  loadEnvConfig(process.cwd());
+
+  const testDatabaseUrl = process.env.AGENT_TEST_DATABASE_URL;
+  const productionDatabaseUrl = process.env.DATABASE_URL;
+
+  if (!testDatabaseUrl || !productionDatabaseUrl) {
+    throw new Error(
+      "Both AGENT_TEST_DATABASE_URL and DATABASE_URL must be configured.",
+    );
+  }
+
+  const testEndpoint = new URL(testDatabaseUrl).hostname;
+  const productionEndpoint = new URL(productionDatabaseUrl).hostname;
+
+  if (testEndpoint === productionEndpoint) {
+    throw new Error(
+      "Safety check failed: test and production database endpoints must differ.",
+    );
+  }
+
+  process.env.DATABASE_URL = testDatabaseUrl;
+
+  const suffix = randomUUID().replace(/-/g, "");
+  const apiPath = `/api/lifecycle-test-${suffix}`;
+  const investigationOld = `lifecycle-old-${suffix}`;
+  const investigationNew = `lifecycle-new-${suffix}`;
+
+  let postgres:
+    | typeof import("./agent/runtime/postgres").postgres
+    | undefined;
+
+  let issueId: string | undefined;
 
   try {
-    // Import only after setting the isolated database path.
-    const { db } = await import("./agent/runtime/database");
+    const database = await import("./agent/runtime/postgres");
+    postgres = database.postgres;
+
     const {
       upsertIssue,
       updateIssueStatus,
@@ -22,9 +48,9 @@ async function main() {
       getIssueById,
     } = await import("./agent/issue-store");
 
-    const first = upsertIssue({
-      apiPath: "/api/lifecycle-test",
-      investigationId: "investigation-old",
+    const first = await upsertIssue({
+      apiPath,
+      investigationId: investigationOld,
       rootCause: {
         likelyCause: "Test bottleneck",
         explanation: "Integration test",
@@ -34,18 +60,24 @@ async function main() {
       },
     });
 
+    issueId = first.id;
+
     // The current investigation may start investigating.
-    const started = updateIssueStatusForInvestigation(
-      "investigation-old",
+    const started = await updateIssueStatusForInvestigation(
+      investigationOld,
       "investigating",
     );
-    assert.equal(started?.status, "investigating");
+
+    if (started?.status !== "investigating") {
+      throw new Error("Current investigation could not start.");
+    }
+
     console.log("PASS: current investigation can start");
 
     // A newer investigation replaces the old one.
-    const latest = upsertIssue({
-      apiPath: "/api/lifecycle-test",
-      investigationId: "investigation-new",
+    const latest = await upsertIssue({
+      apiPath,
+      investigationId: investigationNew,
       rootCause: {
         likelyCause: "Test bottleneck",
         explanation: "Integration test",
@@ -55,72 +87,101 @@ async function main() {
       },
     });
 
-    assert.equal(latest.id, first.id);
-    assert.equal(latest.latestInvestigationId, "investigation-new");
+    if (
+      latest.id !== first.id ||
+      latest.latestInvestigationId !== investigationNew
+    ) {
+      throw new Error("New investigation did not replace the old one.");
+    }
 
-    const staleUpdate = updateIssueStatusForInvestigation(
-      "investigation-old",
+    const staleUpdate = await updateIssueStatusForInvestigation(
+      investigationOld,
       "resolved",
     );
-    assert.equal(staleUpdate, null);
+
+    if (staleUpdate !== null) {
+      throw new Error("Stale investigation unexpectedly updated the issue.");
+    }
+
     console.log("PASS: stale investigation cannot update issue");
 
     // Start the latest investigation, then simulate a manual resolution.
-    const currentStarted = updateIssueStatusForInvestigation(
-      "investigation-new",
+    const currentStarted = await updateIssueStatusForInvestigation(
+      investigationNew,
       "investigating",
     );
-    assert.equal(currentStarted?.status, "investigating");
 
-    updateIssueStatus(first.id, "resolved");
+    if (currentStarted?.status !== "investigating") {
+      throw new Error("Latest investigation could not start.");
+    }
 
-    const accidentalReopen = updateIssueStatusForInvestigation(
-      "investigation-new",
+    await updateIssueStatus(first.id, "resolved");
+
+    const accidentalReopen = await updateIssueStatusForInvestigation(
+      investigationNew,
       "investigating",
     );
-    assert.equal(accidentalReopen, null);
-    assert.equal(getIssueById(first.id)?.status, "resolved");
+
+    const manuallyResolved = await getIssueById(first.id);
+
+    if (
+      accidentalReopen !== null ||
+      manuallyResolved?.status !== "resolved"
+    ) {
+      throw new Error("Investigation unexpectedly reopened a resolved issue.");
+    }
+
     console.log("PASS: investigation cannot reopen a resolved issue");
 
     // Recovery may resolve only a current issue still under investigation.
-    updateIssueStatus(first.id, "investigating");
+    await updateIssueStatus(first.id, "investigating");
 
-    const resolved = resolveIssueForInvestigation(
+    const resolved = await resolveIssueForInvestigation(
       first.id,
-      "investigation-new",
-    );
-    assert.equal(resolved?.status, "resolved");
-    console.log("PASS: current investigation can resolve an investigating issue");
-
-    const wrongInvestigation = resolveIssueForInvestigation(
-      first.id,
-      "investigation-old",
-    );
-    assert.equal(wrongInvestigation, null);
-    console.log("PASS: stale investigation cannot resolve the issue");
-
-    db.close();
-    console.log("\nAll 5 SQLite lifecycle integration tests passed.");
-  } finally {
-    // Clean up only the temporary test database.
-    process.env.AGENT_DATABASE_PATH = join(
-      testDir,
-      "agent-monitoring.sqlite",
+      investigationNew,
     );
 
-    try {
-      const { db } = await import("./agent/runtime/database");
-      if (db.open) db.close();
-    } catch {
-      // The database may already have been closed.
+    if (resolved?.status !== "resolved") {
+      throw new Error("Current investigation could not resolve the issue.");
     }
 
-    delete process.env.AGENT_DATABASE_PATH;
-    rmSync(testDir, { recursive: true, force: true });
+    console.log("PASS: current investigation can resolve an investigating issue");
+
+    const wrongInvestigation = await resolveIssueForInvestigation(
+      first.id,
+      investigationOld,
+    );
+
+    if (wrongInvestigation !== null) {
+      throw new Error("Stale investigation unexpectedly resolved the issue.");
+    }
+
+    console.log("PASS: stale investigation cannot resolve the issue");
+
+    console.log("\nAll 5 PostgreSQL lifecycle integration tests passed.");
+  } finally {
+    if (postgres) {
+      if (issueId) {
+        await postgres
+          .query("DELETE FROM agent_issues WHERE id = $1", [issueId])
+          .catch((error) => {
+            console.error("TEST ISSUE CLEANUP FAILED:", {
+              errorName:
+                error instanceof Error ? error.name : "UnknownError",
+            });
+            process.exitCode = 1;
+          });
+      }
+
+      await postgres.end();
+    }
   }
 }
 
 main().catch((error) => {
-  console.error(error);
+  console.error("LIFECYCLE TEST FAILED:", {
+    errorName: error instanceof Error ? error.name : "UnknownError",
+    message: error instanceof Error ? error.message : "Unknown error",
+  });
   process.exitCode = 1;
 });

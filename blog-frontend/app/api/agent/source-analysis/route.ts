@@ -1,12 +1,8 @@
-
 import { NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 
-import {
-  authorizeAdminApi,
-  getCurrentSession,
-} from "@/auth/guards";
+import { authorizeAdminApi, getCurrentSession } from "@/auth/guards";
 
 import { consumeRateLimit } from "@/agent/runtime/rate-limiter";
 import { withApiMonitoring } from "@/agent/runtime/api-monitor";
@@ -169,7 +165,7 @@ export const GET = withApiMonitoring(async (request: Request) => {
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "source-analysis",
       10,
@@ -241,7 +237,7 @@ export const GET = withApiMonitoring(async (request: Request) => {
 
       const analysis = analyzeSource(source, relativePath);
 
-      const logs = getRequestLogs();
+      const logs = await getRequestLogs();
 
       const matchingLogs = logs
         .filter(

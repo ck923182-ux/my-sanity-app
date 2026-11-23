@@ -1,105 +1,194 @@
 
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { randomUUID, createHmac } from "node:crypto";
+import { loadEnvConfig } from "@next/env";
 
 async function main() {
-  const tempDirectory = fs.mkdtempSync(
-    path.join(os.tmpdir(), "rate-limit-cleanup-test-"),
-  );
+  loadEnvConfig(process.cwd());
 
-  process.env.AGENT_DATABASE_PATH = path.join(
-    tempDirectory,
-    "test.sqlite",
-  );
+  const testDatabaseUrl = process.env.AGENT_TEST_DATABASE_URL;
+  const productionDatabaseUrl = process.env.DATABASE_URL;
+
+  if (!testDatabaseUrl) {
+    throw new Error("AGENT_TEST_DATABASE_URL is missing.");
+  }
+
+  if (
+    productionDatabaseUrl &&
+    testDatabaseUrl === productionDatabaseUrl
+  ) {
+    throw new Error("Test database must not be the production database.");
+  }
+
+  // Ensure the PostgreSQL runtime connects to the testing branch.
+  process.env.DATABASE_URL = testDatabaseUrl;
 
   process.env.BETTER_AUTH_SECRET =
     "test-secret-for-rate-limiter-testing-only-123456789";
 
-  let db:
-    | typeof import("../agent/runtime/database").db
-    | undefined;
+  const { postgres } = await import("../agent/runtime/postgres");
+  const { consumeRateLimit } = await import(
+    "../agent/runtime/rate-limiter"
+  );
+
+  const testId = randomUUID();
+  const prefix = `rate-cleanup-${testId}-`;
+  const now = Date.now();
+
+  const cleanupUser = `cleanup-admin-${testId}`;
+  const cleanupBucket = `cleanup-test-${testId}`;
+  const limitUser = `limit-admin-${testId}`;
+  const limitBucket = `limit-test-${testId}`;
+
+  const getBucketKey = (userId: string, bucket: string) =>
+    createHmac("sha256", process.env.BETTER_AUTH_SECRET!)
+      .update(`${userId}:${bucket}`)
+      .digest("hex");
+
+  const rateLimitKeys = [
+    getBucketKey(cleanupUser, cleanupBucket),
+    getBucketKey(limitUser, limitBucket),
+  ];
 
   try {
-    const database = await import("../agent/runtime/database");
-    db = database.db;
+    const client = await postgres.connect();
 
-    const { consumeRateLimit } = await import(
-      "../agent/runtime/rate-limiter"
-    );
+    try {
+      // Ensure the cleanup test has no pre-existing rows
+      // with an earlier expiry that could affect its assertions.
+      const existing = await client.query(
+        `SELECT COUNT(*) AS count
+         FROM agent_rate_limits
+         WHERE expires_at <= 2`,
+      );
 
-    const now = Date.now();
-
-    // Insert 501 expired buckets.
-    const insert = db.prepare(`
-      INSERT INTO agent_rate_limits (
-        bucket_key,
-        window_started_at,
-        request_count,
-        expires_at
-      )
-      VALUES (?, ?, ?, ?)
-    `);
-
-    const seedExpired = db.transaction(() => {
-      for (let i = 1; i <= 501; i++) {
-        insert.run(`expired-bucket-${i}`, now - 120_000, 5, now - 1);
+      if (Number(existing.rows[0]?.count ?? 0) !== 0) {
+        throw new Error(
+          "Test aborted: pre-existing expired test-range records found.",
+        );
       }
-    });
 
-    seedExpired();
+      // Insert 501 expired buckets with the earliest test expiry.
+      await client.query(
+        `INSERT INTO agent_rate_limits (
+          bucket_key,
+          window_started_at,
+          request_count,
+          expires_at
+        )
+        SELECT
+          $1 || 'expired-' || series::text,
+          $2,
+          5,
+          2
+        FROM generate_series(1, 501) AS series`,
+        [prefix, now - 120_000],
+      );
 
-    // Insert one active bucket.
-    insert.run("active-bucket", now, 1, now + 60_000);
+      // Insert one active bucket.
+      await client.query(
+        `INSERT INTO agent_rate_limits (
+          bucket_key,
+          window_started_at,
+          request_count,
+          expires_at
+        )
+        VALUES ($1, $2, 1, $3)`,
+        [`${prefix}active`, now, now + 60_000],
+      );
+    } finally {
+      client.release();
+    }
 
     // First request triggers cleanup.
-    const firstRequest = consumeRateLimit(
-      "cleanup-test-admin",
-      "cleanup-test",
+    const firstRequest = await consumeRateLimit(
+      cleanupUser,
+      cleanupBucket,
       5,
       60_000,
     );
 
-    const expiredAfterFirstCleanup = (
-      db.prepare(
-        "SELECT COUNT(*) AS count FROM agent_rate_limits WHERE expires_at <= ?",
-      ).get(Date.now()) as { count: number }
-    ).count;
+    const checkClient = await postgres.connect();
 
-    const activeBucketPreserved = Boolean(
-      db.prepare(
-        "SELECT bucket_key FROM agent_rate_limits WHERE bucket_key = ?",
-      ).get("active-bucket"),
-    );
+    let expiredAfterFirstCleanup: number;
+    let activeBucketPreserved: boolean;
+
+    try {
+      const expired = await checkClient.query(
+        `SELECT COUNT(*) AS count
+         FROM agent_rate_limits
+         WHERE bucket_key LIKE $1`,
+        [`${prefix}expired-%`],
+      );
+
+      expiredAfterFirstCleanup = Number(expired.rows[0].count);
+
+      const active = await checkClient.query(
+        `SELECT bucket_key
+         FROM agent_rate_limits
+         WHERE bucket_key = $1`,
+        [`${prefix}active`],
+      );
+
+      activeBucketPreserved = active.rows.length === 1;
+    } finally {
+      checkClient.release();
+    }
 
     // Add another expired bucket.
-    insert.run("expired-after-first-cleanup", now - 120_000, 1, now - 1);
+    const insertClient = await postgres.connect();
+
+    try {
+      await insertClient.query(
+        `INSERT INTO agent_rate_limits (
+          bucket_key,
+          window_started_at,
+          request_count,
+          expires_at
+        )
+        VALUES ($1, $2, 1, 2)`,
+        [`${prefix}extra`, now - 120_000],
+      );
+    } finally {
+      insertClient.release();
+    }
 
     // Cleanup interval should prevent another cleanup immediately.
-    consumeRateLimit(
-      "cleanup-test-admin",
-      "cleanup-test",
+    await consumeRateLimit(
+      cleanupUser,
+      cleanupBucket,
       5,
       60_000,
     );
 
-    const expiredAfterSecondRequest = (
-      db.prepare(
-        "SELECT COUNT(*) AS count FROM agent_rate_limits WHERE expires_at <= ?",
-      ).get(Date.now()) as { count: number }
-    ).count;
+    const secondCheckClient = await postgres.connect();
+
+    let expiredAfterSecondRequest: number;
+
+    try {
+      const expired = await secondCheckClient.query(
+        `SELECT COUNT(*) AS count
+         FROM agent_rate_limits
+         WHERE bucket_key LIKE $1
+           AND expires_at <= $2`,
+        [`${prefix}%`, Date.now()],
+      );
+
+      expiredAfterSecondRequest = Number(expired.rows[0].count);
+    } finally {
+      secondCheckClient.release();
+    }
 
     // Verify normal rate limiting still works.
-    const limitedFirst = consumeRateLimit(
-      "limit-test-admin",
-      "limit-test",
+    const limitedFirst = await consumeRateLimit(
+      limitUser,
+      limitBucket,
       1,
       60_000,
     );
 
-    const limitedSecond = consumeRateLimit(
-      "limit-test-admin",
-      "limit-test",
+    const limitedSecond = await consumeRateLimit(
+      limitUser,
+      limitBucket,
       1,
       60_000,
     );
@@ -129,14 +218,20 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    if (db?.open) {
-      db.close();
+    const cleanupClient = await postgres.connect();
+
+    try {
+      await cleanupClient.query(
+        `DELETE FROM agent_rate_limits
+         WHERE bucket_key LIKE $1
+            OR bucket_key = ANY($2::text[])`,
+        [`${prefix}%`, rateLimitKeys],
+      );
+    } finally {
+      cleanupClient.release();
     }
 
-    fs.rmSync(tempDirectory, {
-      recursive: true,
-      force: true,
-    });
+    await postgres.end();
   }
 }
 

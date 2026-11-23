@@ -1,12 +1,8 @@
-
 import { NextResponse } from "next/server";
 
 import { getRequestLogs } from "@/agent/store";
 
-import {
-  authorizeAdminApi,
-  getCurrentSession,
-} from "@/auth/guards";
+import { authorizeAdminApi, getCurrentSession } from "@/auth/guards";
 
 import { consumeRateLimit } from "@/agent/runtime/rate-limiter";
 import { withApiMonitoring } from "@/agent/runtime/api-monitor";
@@ -29,7 +25,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "logs",
       120,
@@ -54,8 +50,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       );
     }
 
-    const logs = getRequestLogs();
-
+    const logs = await getRequestLogs();
     return NextResponse.json({
       total: logs.length,
       logs,
@@ -63,9 +58,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
   } catch (error) {
     console.error("AGENT LOGS API FAILED:", {
       errorName:
-        error instanceof Error
-          ? error.name.slice(0, 100)
-          : "UnknownError",
+        error instanceof Error ? error.name.slice(0, 100) : "UnknownError",
       message: "Unable to retrieve API request logs.",
     });
 

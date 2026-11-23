@@ -1,21 +1,16 @@
-
 import { NextResponse } from "next/server";
 
 import { getRequestLogs } from "@/agent/store";
 import { analyzeApiHealth } from "@/agent/analyzer/health-analyzer";
 
 import { createApiHealthTask } from "@/agent/ai/api-health-agent";
-import {
-  authorizeAdminApi,
-  getCurrentSession,
-} from "@/auth/guards";
+import { authorizeAdminApi, getCurrentSession } from "@/auth/guards";
 
 import { getAiDiagnosis, saveAiTask } from "@/agent/ai-store";
 import { consumeRateLimit } from "@/agent/runtime/rate-limiter";
 import { withApiMonitoring } from "@/agent/runtime/api-monitor";
 
 import type { ApiStats } from "@/agent/types";
-
 export const GET = withApiMonitoring(async () => {
   const authError = await authorizeAdminApi();
 
@@ -34,7 +29,7 @@ export const GET = withApiMonitoring(async () => {
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "health-ai",
       5,
@@ -59,24 +54,24 @@ export const GET = withApiMonitoring(async () => {
       );
     }
 
-    const logs = getRequestLogs();
+    const logs = await getRequestLogs();
 
-    const apiKeys = Array.from(
+    const apiKeys: string[] = Array.from(
       new Set(logs.map((log) => `${log.method}:${log.path}`)),
     );
 
-    const stats = apiKeys
-      .map((key) => {
+    const analyzedStats = await Promise.all(
+      apiKeys.map(async (key) => {
         const separatorIndex = key.indexOf(":");
 
         const method = key.slice(0, separatorIndex);
         const path = key.slice(separatorIndex + 1);
 
         return analyzeApiHealth(path, method);
-      })
-      .filter(
-        (result): result is NonNullable<typeof result> => result !== null,
-      );
+      }),
+    );
+
+    const stats = analyzedStats.filter((result) => result !== null);
 
     const problematicApi = stats.find(
       (api) => api.health === "warning" || api.health === "critical",

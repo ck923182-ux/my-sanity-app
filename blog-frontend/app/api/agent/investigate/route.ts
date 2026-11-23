@@ -31,7 +31,7 @@ export const POST = withApiMonitoring(async (request: Request) => {
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "investigate",
       5,

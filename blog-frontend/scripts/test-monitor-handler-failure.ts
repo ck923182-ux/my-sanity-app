@@ -1,73 +1,95 @@
 
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { loadEnvConfig } from "@next/env";
 
 async function main() {
-  const tempDirectory = fs.mkdtempSync(
-    path.join(os.tmpdir(), "agent-handler-failure-test-"),
-  );
+  loadEnvConfig(process.cwd());
 
-  process.env.AGENT_DATABASE_PATH = path.join(
-    tempDirectory,
-    "test.sqlite",
-  );
+  const testDatabaseUrl = process.env.AGENT_TEST_DATABASE_URL;
+  const productionDatabaseUrl = process.env.DATABASE_URL;
+
+  if (!testDatabaseUrl || !productionDatabaseUrl) {
+    throw new Error(
+      "Both AGENT_TEST_DATABASE_URL and DATABASE_URL must be configured.",
+    );
+  }
+
+  if (
+    new URL(testDatabaseUrl).hostname ===
+    new URL(productionDatabaseUrl).hostname
+  ) {
+    throw new Error(
+      "Safety check failed: test and production databases use the same host.",
+    );
+  }
+
+  // Configure the Neon testing branch before importing database modules.
+  process.env.DATABASE_URL = testDatabaseUrl;
 
   process.env.BETTER_AUTH_SECRET =
-    "phase-9-5-handler-test-secret-123456789";
+    "phase-9-4-isolated-test-secret-123456789";
 
-  let db: typeof import("../agent/runtime/database").db | undefined;
+  const suffix = randomUUID();
+  const testPath = `/api/test-monitor-handler-failure-${suffix}`;
+  const testUrl = `http://localhost${testPath}`;
+
+  const { postgres } = await import("../agent/runtime/postgres");
 
   try {
-    const database = await import("../agent/runtime/database");
-    db = database.db;
-
     const { monitorApi } = await import("../agent/runtime/api-monitor");
     const { getRequestLogs } = await import("../agent/store");
 
-    const originalError = new Error("Simulated API handler failure");
-
     let handlerExecutionCount = 0;
-    let capturedError: unknown;
+
+    const expectedError = new Error(
+      "Intentional handler failure for monitoring test.",
+    );
+
+    let caughtError: unknown;
 
     try {
       await monitorApi(
-        new Request("http://localhost/api/test-handler-failure", {
+        new Request(testUrl, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ test: true }),
+          body: JSON.stringify({
+            test: "handler-failure",
+          }),
         }),
         async () => {
           handlerExecutionCount++;
-          throw originalError;
+          throw expectedError;
         },
       );
     } catch (error) {
-      capturedError = error;
+      caughtError = error;
     }
 
-    const logs = getRequestLogs();
+    const logs = await getRequestLogs();
 
-    const failedLogs = logs.filter(
-      (log) => log.path === "/api/test-handler-failure",
+    const matchingLogs = logs.filter(
+      (log) => log.path === testPath,
+    );
+
+    const failedLog = matchingLogs.find(
+      (log) => log.status === 500,
     );
 
     const passed =
       handlerExecutionCount === 1 &&
-      capturedError === originalError &&
-      failedLogs.length === 1 &&
-      failedLogs[0].status === 500;
+      caughtError === expectedError &&
+      matchingLogs.length === 1 &&
+      failedLog !== undefined;
 
-    console.log("\n--- API HANDLER FAILURE MONITORING TEST ---");
+    console.log("\n--- MONITOR HANDLER FAILURE TEST ---");
 
     console.log({
       handlerExecutionCount,
-      originalErrorPreserved: capturedError === originalError,
-      totalMonitoringLogs: logs.length,
-      failedRequestLogCount: failedLogs.length,
-      recordedStatus: failedLogs[0]?.status ?? null,
+      originalErrorPreserved: caughtError === expectedError,
+      logCount: matchingLogs.length,
+      recordedStatus: failedLog?.status ?? null,
       result: passed ? "PASS" : "FAIL",
     });
 
@@ -75,18 +97,38 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    if (db?.open) {
-      db.close();
-    }
+    const client = await postgres.connect();
 
-    fs.rmSync(tempDirectory, {
-      recursive: true,
-      force: true,
-    });
+    try {
+      await client.query("BEGIN");
+
+      await client.query(
+        `DELETE FROM api_request_logs
+         WHERE path = $1`,
+        [testPath],
+      );
+
+      await client.query(
+        `DELETE FROM api_request_reservations
+         WHERE fingerprint LIKE $1`,
+        [`POST:${testPath}:%`],
+      );
+
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+      await postgres.end();
+    }
   }
 }
 
 main().catch((error) => {
-  console.error("TEST EXECUTION FAILED:", error);
+  console.error("TEST EXECUTION FAILED:", {
+    message: error instanceof Error ? error.message : "Unknown error",
+  });
+
   process.exitCode = 1;
 });

@@ -1,4 +1,3 @@
-
 import type { ApiRequestLog } from "@/agent/types";
 import { getRequestLogs } from "@/agent/store";
 import { resolveApiRoute } from "@/agent/runtime/route-matcher";
@@ -35,10 +34,7 @@ export function evaluateRecoveryLogs(
     };
   }
 
-  const recoveryWindow = uniqueLogs.slice(
-    0,
-    MIN_RECOVERY_REQUESTS,
-  );
+  const recoveryWindow = uniqueLogs.slice(0, MIN_RECOVERY_REQUESTS);
 
   const totalRequests = recoveryWindow.length;
   const serverErrors = recoveryWindow.filter(
@@ -46,25 +42,22 @@ export function evaluateRecoveryLogs(
   ).length;
 
   const averageDuration = Math.round(
-    recoveryWindow.reduce(
-      (sum, log) => sum + log.duration,
-      0,
-    ) / totalRequests,
+    recoveryWindow.reduce((sum, log) => sum + log.duration, 0) / totalRequests,
   );
 
- const unsuccessfulResponses = recoveryWindow.filter(
-  (log) => log.status < 200 || log.status >= 300,
-).length;
+  const unsuccessfulResponses = recoveryWindow.filter(
+    (log) => log.status < 200 || log.status >= 300,
+  ).length;
 
-if (unsuccessfulResponses > 0) {
-  return {
-    recovered: false,
-    reason: `${unsuccessfulResponses} non-2xx response(s) occurred in the latest ${MIN_RECOVERY_REQUESTS} unique requests.`,
-    totalRequests,
-    serverErrors,
-    averageDuration,
-  };
-}
+  if (unsuccessfulResponses > 0) {
+    return {
+      recovered: false,
+      reason: `${unsuccessfulResponses} non-2xx response(s) occurred in the latest ${MIN_RECOVERY_REQUESTS} unique requests.`,
+      totalRequests,
+      serverErrors,
+      averageDuration,
+    };
+  }
 
   if (averageDuration >= MAX_RECOVERY_AVERAGE_DURATION_MS) {
     return {
@@ -85,11 +78,11 @@ if (unsuccessfulResponses > 0) {
   };
 }
 
-export function verifyApiRecovery(
+export async function verifyApiRecovery(
   apiPath: string,
   investigationId: string,
   investigationStartedAt: number,
-): RecoveryVerificationResult {
+): Promise<RecoveryVerificationResult> {
   const normalizedPath = resolveApiRoute(apiPath) ?? apiPath;
   const issue = getIssueByInvestigationId(investigationId);
 
@@ -104,7 +97,9 @@ export function verifyApiRecovery(
   }
 
   // Only use fresh requests recorded after this investigation started.
-  const freshLogs = getRequestLogs().filter((log) => {
+  const allLogs = await getRequestLogs();
+
+  const freshLogs = allLogs.filter((log) => {
     const normalizedLogPath = resolveApiRoute(log.path) ?? log.path;
 
     return (

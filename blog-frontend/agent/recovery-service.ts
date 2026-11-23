@@ -1,19 +1,18 @@
-import {
-  getIssues,
-  resolveIssueForInvestigation,
-} from "@/agent/issue-store";
+import { getIssues, resolveIssueForInvestigation } from "@/agent/issue-store";
 
 import { getInvestigationById } from "@/agent/investigation-store";
 import { resolveApiRoute } from "@/agent/runtime/route-matcher";
 import { verifyApiRecovery } from "@/agent/recovery-verifier";
 
-export function checkApiRecovery(apiPath: string): void {
+export async function checkApiRecovery(apiPath: string): Promise<void> {
   const normalizedPath = resolveApiRoute(apiPath) ?? apiPath;
 
   // Agent endpoints must not trigger recovery checks.
   if (normalizedPath.startsWith("/api/agent")) return;
 
-  const investigatingIssues = getIssues().filter((issue) => {
+  const issues = await getIssues();
+
+  const investigatingIssues = issues.filter((issue) => {
     const issuePath = resolveApiRoute(issue.apiPath) ?? issue.apiPath;
 
     return (
@@ -27,7 +26,7 @@ export function checkApiRecovery(apiPath: string): void {
     const investigationId = issue.latestInvestigationId;
     if (!investigationId) continue;
 
-    const investigation = getInvestigationById(investigationId);
+    const investigation = await getInvestigationById(investigationId);
 
     if (!investigation) {
       console.warn("RECOVERY CHECK SKIPPED:", {
@@ -43,8 +42,8 @@ export function checkApiRecovery(apiPath: string): void {
       continue;
     }
 
-    const result = verifyApiRecovery(
-      normalizedPath,
+    const result = await verifyApiRecovery(
+      issue.apiPath,
       investigationId,
       investigation.createdAt,
     );
@@ -60,11 +59,10 @@ export function checkApiRecovery(apiPath: string): void {
 
     // Re-read the issue before resolving it. A newer investigation
     // or another lifecycle action may have changed its state.
-    const resolvedIssue = resolveIssueForInvestigation(
-  issue.id,
-  investigationId,
-);
-
+    const resolvedIssue = await resolveIssueForInvestigation(
+      issue.id,
+      investigationId,
+    );
     if (resolvedIssue) {
       console.log("API ISSUE AUTOMATICALLY RESOLVED:", {
         issueId: resolvedIssue.id,

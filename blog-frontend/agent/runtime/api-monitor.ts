@@ -1,3 +1,4 @@
+
 import { addRequestLog, reserveRequest } from "../store";
 import { triggerAutomaticInvestigation } from "../automatic-investigator";
 import { measureOperation, type OperationTiming } from "./operation-monitor";
@@ -141,26 +142,28 @@ function createRequestFingerprint(request: Request, body: string): string {
   return createHmac("sha256", secret).update(fingerprintData).digest("hex");
 }
 
-function processMonitoringLog(
-  log: {
-    id: string;
-    method: string;
-    path: string;
-    status: number;
-    duration: number;
-    timestamp: number;
-    userAgent?: string;
-    requestFingerprint: string;
-    isDuplicate: boolean;
-    duplicateOf?: string;
-    duplicateCount: number;
-    operations: OperationTiming[];
-  },
+type MonitoringLog = {
+  id: string;
+  method: string;
+  path: string;
+  status: number;
+  duration: number;
+  timestamp: number;
+  userAgent?: string;
+  requestFingerprint: string;
+  isDuplicate: boolean;
+  duplicateOf?: string;
+  duplicateCount: number;
+  operations: OperationTiming[];
+};
+
+async function processMonitoringLog(
+  log: MonitoringLog,
   requestUrl: string,
-): void {
-  // Logging failures must not change the API response.
+): Promise<void> {
+  // Persist the request log. Persistence failures must not affect the API result.
   try {
-    addRequestLog(log);
+    await addRequestLog(log);
   } catch (error) {
     console.error("API MONITOR PERSISTENCE FAILED:", {
       requestId: log.id,
@@ -169,9 +172,15 @@ function processMonitoringLog(
     });
   }
 
-  // Recovery verification is independent of log persistence.
+  // Recovery verification remains independent of log persistence.
   try {
-    checkApiRecovery(log.path);
+    void checkApiRecovery(log.path).catch((error) => {
+      console.error("API RECOVERY CHECK FAILED:", {
+        requestId: log.id,
+        path: log.path,
+        ...getSafeErrorDetails(error),
+      });
+    });
   } catch (error) {
     console.error("API RECOVERY CHECK FAILED:", {
       requestId: log.id,
@@ -180,7 +189,7 @@ function processMonitoringLog(
     });
   }
 
-  // Handle both asynchronous rejection and synchronous failures.
+  // Automatic investigation remains fire-and-forget.
   try {
     const safeRequestUrl = new URL(requestUrl);
     safeRequestUrl.search = "";
@@ -205,15 +214,15 @@ function processMonitoringLog(
   }
 }
 
-function safelyProcessMonitoringLog(
-  createLog: () => Parameters<typeof processMonitoringLog>[0],
+async function safelyProcessMonitoringLog(
+  createLog: () => MonitoringLog,
   requestUrl: string,
   requestId: string,
-): void {
+): Promise<void> {
   try {
     const log = createLog();
 
-    processMonitoringLog(log, requestUrl);
+    await processMonitoringLog(log, requestUrl);
   } catch (error) {
     console.error("API MONITORING LOG CREATION FAILED:", {
       requestId,
@@ -240,13 +249,18 @@ export async function monitorApi<T extends Response>(
     isDuplicate: false,
     duplicateCount: 0,
   };
+
   try {
     const requestBody = await getRequestBody(request);
 
     requestFingerprint = createRequestFingerprint(request, requestBody);
 
     // Reserve the request only when fingerprint generation succeeds.
-    duplicateInfo = reserveRequest(requestId, requestFingerprint, timestamp);
+    duplicateInfo = await reserveRequest(
+      requestId,
+      requestFingerprint,
+      timestamp,
+    );
   } catch (error) {
     console.error("API MONITORING SETUP FAILED:", {
       requestId,
@@ -269,7 +283,7 @@ export async function monitorApi<T extends Response>(
     },
   };
 
-  const createLog = (status: number, duration: number) => ({
+  const createLog = (status: number, duration: number): MonitoringLog => ({
     id: requestId,
     method: request.method,
     path: getSafeApiPath(request),
@@ -296,8 +310,6 @@ export async function monitorApi<T extends Response>(
   } catch (error) {
     const duration = Math.round(performance.now() - start);
 
-    const log = createLog(500, duration);
-
     console.error("API MONITOR HANDLER ERROR:", {
       requestId,
       method: request.method,
@@ -306,7 +318,7 @@ export async function monitorApi<T extends Response>(
       ...getSafeErrorDetails(error),
     });
 
-    safelyProcessMonitoringLog(
+    await safelyProcessMonitoringLog(
       () => createLog(500, duration),
       request.url,
       requestId,
@@ -316,10 +328,10 @@ export async function monitorApi<T extends Response>(
     throw error;
   }
 
-  // A successful handler stays successful even if monitoring fails.
   const duration = Math.round(performance.now() - start);
 
-  safelyProcessMonitoringLog(
+  // Monitoring failures must not change the successful API response.
+  await safelyProcessMonitoringLog(
     () => createLog(response.status, duration),
     request.url,
     requestId,

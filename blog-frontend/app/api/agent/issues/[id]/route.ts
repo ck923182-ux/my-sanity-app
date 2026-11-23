@@ -48,7 +48,7 @@ export const PATCH = withApiMonitoring(async (
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "issue-management",
       30,

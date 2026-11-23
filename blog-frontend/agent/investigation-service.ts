@@ -107,7 +107,7 @@ export async function createInvestigation(
 
   const investigationId = crypto.randomUUID()
 
-  addInvestigation({
+await addInvestigation({
     id: investigationId,
     apiPath,
     createdAt: Date.now(),
@@ -129,7 +129,7 @@ export async function createInvestigation(
     ai: null,
   })
 
-  const issue = upsertIssue({
+  const issue = await upsertIssue({
     apiPath,
     investigationId,
 
@@ -154,7 +154,7 @@ export async function createInvestigation(
   // Mark the linked issue as investigating.
 
   // Mark the linked issue as investigating.
-  const updatedIssue = updateIssueStatusForInvestigation(
+ const updatedIssue = await updateIssueStatusForInvestigation(
     investigationId,
     "investigating",
   );

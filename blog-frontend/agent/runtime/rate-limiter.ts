@@ -1,6 +1,8 @@
 
+import "server-only";
+
 import { createHmac } from "node:crypto";
-import { db } from "@/agent/runtime/database";
+import { postgres } from "@/agent/runtime/postgres";
 
 export type RateLimitResult = {
   allowed: boolean;
@@ -10,17 +12,21 @@ export type RateLimitResult = {
 };
 
 type RateLimitRow = {
-  window_started_at: number;
   request_count: number;
-  expires_at: number;
+  expires_at: number | string;
 };
 
-export function consumeRateLimit(
+const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
+const CLEANUP_BATCH_SIZE = 500;
+
+let lastCleanupAt = 0;
+
+export async function consumeRateLimit(
   userId: string,
   bucket: string,
   limit: number,
   windowMs: number,
-): RateLimitResult {
+): Promise<RateLimitResult> {
   const secret = process.env.BETTER_AUTH_SECRET;
 
   if (!secret || secret.length < 32) {
@@ -43,93 +49,113 @@ export function consumeRateLimit(
     .digest("hex");
 
   const now = Date.now();
-cleanupExpiredRateLimits(now);
-  const consume = db.transaction((): RateLimitResult => {
-    const row = db
-      .prepare(
-        `SELECT window_started_at, request_count, expires_at
-         FROM agent_rate_limits
-         WHERE bucket_key = ?`,
+  const shouldCleanup = now - lastCleanupAt >= CLEANUP_INTERVAL_MS;
+
+  const client = await postgres.connect();
+
+  try {
+    await client.query("BEGIN");
+
+    if (shouldCleanup) {
+      await client.query(
+        `DELETE FROM agent_rate_limits
+         WHERE bucket_key IN (
+           SELECT bucket_key
+           FROM agent_rate_limits
+           WHERE expires_at <= $1
+           ORDER BY expires_at ASC
+           LIMIT $2
+         )`,
+        [now, CLEANUP_BATCH_SIZE],
+      );
+    }
+
+    await client.query(
+      `INSERT INTO agent_rate_limits (
+        bucket_key,
+        window_started_at,
+        request_count,
+        expires_at
       )
-      .get(bucketKey) as RateLimitRow | undefined;
+      VALUES ($1, $2, 0, $3)
+      ON CONFLICT (bucket_key) DO NOTHING`,
+      [bucketKey, now, now + windowMs],
+    );
 
-    if (!row || row.expires_at <= now) {
-      db.prepare(
-        `INSERT INTO agent_rate_limits (
-          bucket_key,
-          window_started_at,
-          request_count,
-          expires_at
-        )
-        VALUES (?, ?, 1, ?)
-        ON CONFLICT(bucket_key) DO UPDATE SET
-          window_started_at = excluded.window_started_at,
-          request_count = 1,
-          expires_at = excluded.expires_at`,
-      ).run(bucketKey, now, now + windowMs);
+    const result = await client.query<RateLimitRow>(
+      `SELECT request_count, expires_at
+       FROM agent_rate_limits
+       WHERE bucket_key = $1
+       FOR UPDATE`,
+      [bucketKey],
+    );
 
-      return {
+    const row = result.rows[0];
+
+    if (!row) {
+      throw new Error("Rate limit record could not be loaded.");
+    }
+
+    const expiresAt = Number(row.expires_at);
+
+    let rateLimitResult: RateLimitResult;
+
+    if (expiresAt <= now) {
+      await client.query(
+        `UPDATE agent_rate_limits
+         SET window_started_at = $2,
+             request_count = 1,
+             expires_at = $3
+         WHERE bucket_key = $1`,
+        [bucketKey, now, now + windowMs],
+      );
+
+      rateLimitResult = {
         allowed: true,
         limit,
         remaining: limit - 1,
         retryAfter: Math.ceil(windowMs / 1000),
       };
-    }
-
-    if (row.request_count >= limit) {
-      return {
+    } else if (row.request_count >= limit) {
+      rateLimitResult = {
         allowed: false,
         limit,
         remaining: 0,
         retryAfter: Math.max(
           1,
-          Math.ceil((row.expires_at - now) / 1000),
+          Math.ceil((expiresAt - now) / 1000),
+        ),
+      };
+    } else {
+      await client.query(
+        `UPDATE agent_rate_limits
+         SET request_count = request_count + 1
+         WHERE bucket_key = $1`,
+        [bucketKey],
+      );
+
+      rateLimitResult = {
+        allowed: true,
+        limit,
+        remaining: Math.max(0, limit - row.request_count - 1),
+        retryAfter: Math.max(
+          1,
+          Math.ceil((expiresAt - now) / 1000),
         ),
       };
     }
 
-    db.prepare(
-      `UPDATE agent_rate_limits
-       SET request_count = request_count + 1
-       WHERE bucket_key = ?`,
-    ).run(bucketKey);
+    await client.query("COMMIT");
 
-    return {
-      allowed: true,
-      limit,
-      remaining: Math.max(0, limit - row.request_count - 1),
-      retryAfter: Math.max(
-        1,
-        Math.ceil((row.expires_at - now) / 1000),
-      ),
-    };
-  });
+    if (shouldCleanup) {
+      lastCleanupAt = now;
+    }
 
-  return consume.immediate();
-}
-const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
-const CLEANUP_BATCH_SIZE = 500;
-
-let lastCleanupAt = 0;
-
-function cleanupExpiredRateLimits(now: number): void {
-  if (now - lastCleanupAt < CLEANUP_INTERVAL_MS) {
-    return;
+    return rateLimitResult;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
   }
-
-  const cleanup = db.transaction(() => {
-    db.prepare(
-      `DELETE FROM agent_rate_limits
-       WHERE bucket_key IN (
-         SELECT bucket_key
-         FROM agent_rate_limits
-         WHERE expires_at <= ?
-         ORDER BY expires_at ASC
-         LIMIT ?
-       )`,
-    ).run(now, CLEANUP_BATCH_SIZE);
-  });
-
-  cleanup.immediate();
-  lastCleanupAt = now;
 }

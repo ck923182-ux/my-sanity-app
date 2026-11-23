@@ -1,14 +1,10 @@
-
 import { NextResponse } from "next/server";
 
 import { getRequestLogs } from "@/agent/store";
 import { analyzeApiHealth } from "@/agent/analyzer/health-analyzer";
 import { resolveApiRoute } from "@/agent/runtime/route-matcher";
 
-import {
-  authorizeAdminApi,
-  getCurrentSession,
-} from "@/auth/guards";
+import { authorizeAdminApi, getCurrentSession } from "@/auth/guards";
 
 import { consumeRateLimit } from "@/agent/runtime/rate-limiter";
 import { withApiMonitoring } from "@/agent/runtime/api-monitor";
@@ -31,7 +27,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       );
     }
 
-    const rateLimit = consumeRateLimit(
+    const rateLimit = await consumeRateLimit(
       session.user.id,
       "stats",
       120,
@@ -56,8 +52,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       );
     }
 
-    const logs = getRequestLogs();
-
+    const logs = await getRequestLogs();
     // Group requests by their resolved Next.js route and HTTP method.
     const apiRoutes = Array.from(
       new Map(
@@ -75,9 +70,11 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       ).values(),
     );
 
-    const stats = apiRoutes
-      .map(({ path, method }) => analyzeApiHealth(path, method))
-      .filter((stat) => stat !== null);
+    const analyzedStats = await Promise.all(
+      apiRoutes.map(({ path, method }) => analyzeApiHealth(path, method)),
+    );
+
+    const stats = analyzedStats.filter((stat) => stat !== null);
 
     return NextResponse.json({
       totalRequests: logs.length,
@@ -86,9 +83,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
   } catch (error) {
     console.error("AGENT STATS API FAILED:", {
       errorName:
-        error instanceof Error
-          ? error.name.slice(0, 100)
-          : "UnknownError",
+        error instanceof Error ? error.name.slice(0, 100) : "UnknownError",
       message: "Unable to calculate API statistics.",
     });
 

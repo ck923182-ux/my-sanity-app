@@ -1,51 +1,71 @@
 
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { createHmac } from "node:crypto";
+import { loadEnvConfig } from "@next/env";
 
 async function main() {
-  const tempDirectory = fs.mkdtempSync(
-    path.join(os.tmpdir(), "rate-limiter-test-"),
-  );
+  loadEnvConfig(process.cwd());
 
-  process.env.AGENT_DATABASE_PATH = path.join(
-    tempDirectory,
-    "test.sqlite",
-  );
+  const testDatabaseUrl = process.env.AGENT_TEST_DATABASE_URL;
+  const productionDatabaseUrl = process.env.DATABASE_URL;
+
+  if (!testDatabaseUrl || !productionDatabaseUrl) {
+    throw new Error("Database configuration is missing.");
+  }
+
+  const testUrl = new URL(testDatabaseUrl);
+  const productionUrl = new URL(productionDatabaseUrl);
+
+  if (
+    testDatabaseUrl === productionDatabaseUrl ||
+    testUrl.hostname === productionUrl.hostname
+  ) {
+    throw new Error(
+      "STOP: Test and production database endpoints must be different.",
+    );
+  }
+
+  // Force the PostgreSQL runtime to use the testing branch.
+  process.env.DATABASE_URL = testDatabaseUrl;
 
   process.env.BETTER_AUTH_SECRET =
     "test-secret-for-rate-limiter-testing-only-123456789";
 
-  let db:
-    | typeof import("../agent/runtime/database").db
-    | undefined;
+  const { postgres } = await import("../agent/runtime/postgres");
+  const { consumeRateLimit } = await import(
+    "../agent/runtime/rate-limiter"
+  );
+
+  const userA = `test-admin-a-${Date.now()}`;
+  const userB = `test-admin-b-${Date.now()}`;
+
+  const bucket = "source-ai-test";
+  const limit = 5;
+  const windowMs = 60_000;
+
+  const getBucketKey = (userId: string) =>
+    createHmac("sha256", process.env.BETTER_AUTH_SECRET!)
+      .update(`${userId}:${bucket}`)
+      .digest("hex");
+
+  const testBucketKeys = [
+    getBucketKey(userA),
+    getBucketKey(userB),
+  ];
 
   try {
-    const database = await import("../agent/runtime/database");
-    db = database.db;
+    const firstFive = [];
 
-    const { consumeRateLimit } = await import(
-      "../agent/runtime/rate-limiter"
-    );
-
-    const userA = "test-admin-a";
-    const userB = "test-admin-b";
-
-    const bucket = "source-ai-test";
-    const limit = 5;
-    const windowMs = 60_000;
-
-    // First five requests must be allowed.
-    const firstFive = Array.from({ length: 5 }, () =>
-      consumeRateLimit(userA, bucket, limit, windowMs),
-    );
+    for (let i = 0; i < 5; i++) {
+      firstFive.push(
+        await consumeRateLimit(userA, bucket, limit, windowMs),
+      );
+    }
 
     const firstFiveAllowed = firstFive.every(
       (result) => result.allowed,
     );
 
-    // Sixth request must be rejected.
-    const sixthRequest = consumeRateLimit(
+    const sixthRequest = await consumeRateLimit(
       userA,
       bucket,
       limit,
@@ -58,8 +78,7 @@ async function main() {
       sixthRequest.retryAfter > 0 &&
       sixthRequest.retryAfter <= 60;
 
-    // A different admin must have an independent bucket.
-    const independentUser = consumeRateLimit(
+    const independentUser = await consumeRateLimit(
       userB,
       bucket,
       limit,
@@ -68,22 +87,25 @@ async function main() {
 
     const independentUserAllowed = independentUser.allowed;
 
-    // Verify remaining count.
     const remainingCorrect =
       firstFive[0].remaining === 4 &&
       firstFive[4].remaining === 0;
 
     // Simulate expiry without waiting 60 seconds.
-    db.prepare(
-      `UPDATE agent_rate_limits
-       SET expires_at = ?
-       WHERE bucket_key = ?`,
-    ).run(
-      Date.now() - 1,
-      consumeBucketKey(userA, bucket),
-    );
+    const client = await postgres.connect();
 
-    const requestAfterExpiry = consumeRateLimit(
+    try {
+      await client.query(
+        `UPDATE agent_rate_limits
+         SET expires_at = $2
+         WHERE bucket_key = $1`,
+        [getBucketKey(userA), Date.now() - 1],
+      );
+    } finally {
+      client.release();
+    }
+
+    const requestAfterExpiry = await consumeRateLimit(
       userA,
       bucket,
       limit,
@@ -118,27 +140,22 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    if (db?.open) {
-      db.close();
+    try {
+      const client = await postgres.connect();
+
+      try {
+        await client.query(
+          `DELETE FROM agent_rate_limits
+           WHERE bucket_key = ANY($1::text[])`,
+          [testBucketKeys],
+        );
+      } finally {
+        client.release();
+      }
+    } finally {
+      await postgres.end();
     }
-
-    fs.rmSync(tempDirectory, {
-      recursive: true,
-      force: true,
-    });
   }
-}
-
-// Reproduce the rate limiter's HMAC key for test-only expiry simulation.
-import { createHmac } from "node:crypto";
-
-function consumeBucketKey(userId: string, bucket: string): string {
-  return createHmac(
-    "sha256",
-    process.env.BETTER_AUTH_SECRET!,
-  )
-    .update(`${userId}:${bucket}`)
-    .digest("hex");
 }
 
 main().catch((error) => {
