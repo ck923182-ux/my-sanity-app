@@ -30,7 +30,6 @@ const serverEnvSchema = z
       )
       .optional(),
 
-    AGENT_DATABASE_PATH: z.string().min(1).optional(),
   })
   .superRefine((values, ctx) => {
     if (values.NODE_ENV !== "production") return;

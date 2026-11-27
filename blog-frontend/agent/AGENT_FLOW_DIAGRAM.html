@@ -125,11 +125,7 @@
 
     .node-db       { background: #0d2b1a; border: 1.5px solid #3fb950; }
     .node-db       .node-title { color: #3fb950; }
-
-    .node-json     { background: #1a1a2e; border: 1.5px solid #6e40c9; }
-    .node-json     .node-title { color: #a371f7; }
-
-    .node-manus    { background: #2d1b00; border: 1.5px solid #f0883e; }
+.node-manus    { background: #2d1b00; border: 1.5px solid #f0883e; }
     .node-manus    .node-title { color: #f0883e; }
 
     /* ── ARROWS (using divs + pseudo) ── */
@@ -221,9 +217,8 @@
     .badge-patch  { background: #1a1a2e; color: #a371f7; }
     .badge-async  { background: #161b22; color: #8b949e; }
     .badge-auto   { background: #1f1035; color: #bc8cff; }
-    .badge-sqlite { background: #0d2b1a; color: #3fb950; }
-    .badge-json   { background: #1a1a2e; color: #a371f7; }
-    .badge-ai     { background: #2d1b00; color: #f0883e; }
+    .badge-postgres { background: #0d2b1a; color: #3fb950; }
+.badge-ai     { background: #2d1b00; color: #f0883e; }
     .badge-fire   { background: #1a0a00; color: #d29922; }
 
     /* ── SECTION LABELS ── */
@@ -456,16 +451,16 @@
 <body>
 
 <h1>🤖 AI API Monitoring Agent — Full System Flow</h1>
-<p class="subtitle">blog-frontend / Next.js · Manus AI · SQLite + JSON · 16 API Endpoints</p>
+<p class="subtitle">blog-frontend / Next.js · Manus AI · Neon PostgreSQL · 16 API Endpoints</p>
 
 <!-- LEGEND -->
 <div class="legend">
   <div class="legend-item"><div class="legend-dot" style="background:#388bfd"></div>API Route / Instrumentation</div>
   <div class="legend-item"><div class="legend-dot" style="background:#bc8cff"></div>Monitor / Analyzer</div>
-  <div class="legend-item"><div class="legend-dot" style="background:#3fb950"></div>Storage (SQLite)</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#3fb950"></div>Storage (Neon PostgreSQL)</div>
   <div class="legend-item"><div class="legend-dot" style="background:#d29922"></div>Decision / Trigger</div>
   <div class="legend-item"><div class="legend-dot" style="background:#f0883e"></div>Manus AI</div>
-  <div class="legend-item"><div class="legend-dot" style="background:#a371f7"></div>Persistence (JSON)</div>
+  <div class="legend-item"><div class="legend-dot" style="background:#a371f7"></div>Historical Migration Data</div>
   <div class="legend-item"><div class="legend-dot" style="background:#58a6ff"></div>Issue Tracker</div>
 </div>
 
@@ -504,10 +499,10 @@
         <ol style="padding-left:14px;font-size:11px;line-height:1.8;">
           <li>Generate <b>requestId</b> (UUID)</li>
           <li>Read body → build <b>fingerprint</b> (METHOD:PATH:PARAMS:BODY)</li>
-          <li><b>reserveRequest()</b> → atomic SQLite duplicate check (5s window)</li>
+          <li><b>reserveRequest()</b> → PostgreSQL transaction + advisory lock (5s window)</li>
           <li>Run handler + collect <b>operation timings</b> via OperationRecorder</li>
           <li>Record total <b>duration</b> (performance.now)</li>
-          <li><b>addRequestLog()</b> → SQLite</li>
+          <li><b>addRequestLog()</b> → PostgreSQL</li>
           <li><code style="color:#d29922">void</code> triggerAutomaticInvestigation() ← fire &amp; forget</li>
         </ol>
       </div>
@@ -516,7 +511,7 @@
   </div>
 
   <!-- ══════════════════════════════════════════════ -->
-  <!-- ROW 3 — SPLIT: SQLITE + AUTO-INVESTIGATOR -->
+  <!-- ROW 3 — SPLIT: POSTGRESQL + AUTO-INVESTIGATOR -->
   <!-- ══════════════════════════════════════════════ -->
   <div style="display:flex;justify-content:center;gap:120px;margin-top:0;">
     <div class="arrow-down green" style="margin-left:0;"></div>
@@ -527,21 +522,20 @@
 
   <div class="col-group" style="gap:80px;align-items:flex-start;">
 
-    <!-- LEFT: SQLite -->
+    <!-- LEFT: Neon PostgreSQL -->
     <div style="display:flex;flex-direction:column;align-items:center;">
       <div class="node node-db" style="min-width:280px;">
-        <div class="node-title">SQLite Database</div>
-        <div class="node-name">agent/runtime/database.ts</div>
+        <div class="node-title">Neon PostgreSQL</div>
+        <div class="node-name">agent/runtime/postgres.ts</div>
         <div class="node-desc">
-          <b>api_request_logs</b> table<br/>
-          id, method, path, status, duration,<br/>
-          timestamp, fingerprint, isDuplicate,<br/>
-          duplicateOf, operations_json<br/><br/>
-          <b>api_request_reservations</b> table<br/>
-          fingerprint + 5s TTL window<br/>
-          Max <b>5,000</b> rows (auto-trimmed)
+          <b>api_request_logs</b><br/>
+          Request history + operation timings<br/><br/>
+          <b>api_request_reservations</b><br/>
+          Atomic duplicate reservation · 5s window<br/><br/>
+          Async PostgreSQL connection pool<br/>
+          @neondatabase/serverless · max 5 connections
         </div>
-        <span class="badge badge-sqlite">better-sqlite3 · WAL mode</span>
+        <span class="badge badge-postgres">Neon PostgreSQL</span>
       </div>
     </div>
 
@@ -579,7 +573,7 @@
         <li>
           <span class="step-num yellow">1</span>
           <span><b>GET /api/agent/source-analysis?path=…</b><br/>
-          Read route.ts file · Regex detect operations · Get runtime from SQLite logs · detectBottleneck() · analyzeRootCause() · generateDeveloperRecommendation()</span>
+          Read route.ts file · Regex detect operations · Get runtime from PostgreSQL logs · detectBottleneck() · analyzeRootCause() · generateDeveloperRecommendation()</span>
         </li>
         <li>
           <span class="step-num yellow">2</span>
@@ -592,12 +586,12 @@
         </li>
         <li>
           <span class="step-num purple">4</span>
-          <span><b>addInvestigation()</b> → investigations.json<br/>
+          <span><b>addInvestigation()</b> → agent_investigations table<br/>
           status: "processing", taskId saved, sourceAnalysis saved</span>
         </li>
         <li>
           <span class="step-num blue">5</span>
-          <span><b>upsertIssue()</b> → issues.json<br/>
+          <span><b>upsertIssue()</b> → agent_issues table<br/>
           Fingerprint match → occurrenceCount++ / No match → new issue (status: "open")</span>
         </li>
       </ul>
@@ -699,36 +693,38 @@
   </div>
 
   <!-- ══════════════════════════════════════════════ -->
-  <!-- ROW 6 — PERSISTENT STORAGE -->
-  <!-- ══════════════════════════════════════════════ -->
-  <div class="section-wrap"><span class="section-label" style="background:#1a1a2e;color:#a371f7;">⑥ Persistent Storage</span></div>
-  <div class="col-group" style="gap:40px;justify-content:center;">
+  <!-- ROW 6 — NEON POSTGRESQL PERSISTENT STORAGE -->
+  <div class="section-wrap">
+    <span class="section-label" style="background:#0d2b1a;color:#3fb950;">
+      ⑥ Persistent Storage — Neon PostgreSQL
+    </span>
+  </div>
 
-    <div class="node node-json" style="min-width:260px;">
-      <div class="node-title">investigation-store.ts</div>
-      <div class="node-name">agent/data/investigations.json</div>
+  <div class="row center">
+    <div class="node node-db" style="min-width:680px;max-width:760px;">
+      <div class="node-title">Shared Neon PostgreSQL Database</div>
+      <div class="node-name">agent/runtime/postgres.ts</div>
+
       <div class="node-desc">
-        Max <b>100</b> entries<br/>
-        status: processing → completed<br/>
-        Updated by GET investigate/[taskId]<br/>
-        Stores full sourceAnalysis + AI result
-      </div>
-      <span class="badge badge-json">JSON file</span>
-    </div>
+        <b>Monitoring and agent tables</b><br/><br/>
 
-    <div class="node node-issue" style="min-width:260px;">
-      <div class="node-title">issue-store.ts</div>
-      <div class="node-name">agent/data/issues.json</div>
-      <div class="node-desc">
-        Max <b>500</b> entries<br/>
-        Deduplicated by fingerprint:<br/>
-        <code style="color:#58a6ff">"apipath::bottleneckname"</code><br/>
-        occurrenceCount++ on each detection<br/>
-        status: open / investigating / resolved
-      </div>
-      <span class="badge badge-json">JSON file</span>
-    </div>
+        <b>api_request_logs</b> — request history, response metrics and operation timings<br/>
+        <b>api_request_reservations</b> — duplicate-request reservations<br/>
+        <b>agent_investigations</b> — investigation history and AI diagnosis<br/>
+        <b>agent_issues</b> — deduplicated issues and lifecycle state<br/>
+        <b>agent_rate_limits</b> — rate-limit records<br/>
+        <b>agent_history_migrations</b> — migration markers<br/><br/>
 
+        <b>Better Auth tables (separate responsibility)</b><br/>
+        user · session · account · verification<br/><br/>
+
+        Async PostgreSQL stores · transactions · indexes · retention limits
+      </div>
+
+      <span class="badge badge-postgres">
+        Neon · @neondatabase/serverless
+      </span>
+    </div>
   </div>
 
 </div><!-- /diagram -->
@@ -744,7 +740,7 @@
   <div class="endpoint-card">
     <span class="ep-method ep-get">GET</span>
     <div class="ep-path">/api/agent/logs</div>
-    <div class="ep-desc">All raw request logs from SQLite. Debug &amp; dashboard data source.</div>
+    <div class="ep-desc">All persisted request logs from Neon PostgreSQL. Debug &amp; dashboard data source.</div>
   </div>
 
   <div class="endpoint-card">
@@ -828,7 +824,7 @@
   <div class="endpoint-card" style="border-color:#58a6ff;">
     <span class="ep-method ep-patch">PATCH</span>
     <div class="ep-path">/api/agent/issues/[id]</div>
-    <div class="ep-desc">Update issue status: open → investigating → resolved. Phase 6 lifecycle hook.</div>
+    <div class="ep-desc">Update issue lifecycle status: open → investigating → resolved.</div>
   </div>
 
   <div class="endpoint-card">
@@ -840,72 +836,65 @@
 </div>
 
 <!-- ══════════════════════════════════════════════════════════════ -->
-<!-- PENDING PHASES -->
-<!-- ══════════════════════════════════════════════════════════════ -->
+<!-- CURRENT PROJECT ROADMAP STATUS -->
 <hr class="divider" />
-<h2>Pending Phases (6–9)</h2>
+<h2>Current Project Roadmap</h2>
 
 <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;max-width:1260px;margin:0 auto;">
 
-  <div style="background:#161b22;border:1px solid #f78166;border-radius:10px;padding:16px;">
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-      <span class="phase-label pending-label">Phase 6</span>
+  <div style="background:#161b22;border:1px solid #3fb950;border-radius:10px;padding:16px;">
+    <span class="phase-label" style="background:#0d2b1a;color:#3fb950;border-color:#3fb950;">
+      Phase 9.7 · Complete
+    </span>
+    <div style="font-size:13px;font-weight:700;color:#f0f6fc;margin:12px 0 8px;">
+      Rate Limiting &amp; Abuse Protection
     </div>
-    <div style="font-size:13px;font-weight:700;color:#f0f6fc;margin-bottom:8px;">Automatic Issue Lifecycle</div>
     <ul style="font-size:11px;color:#8b949e;padding-left:14px;line-height:1.8;">
-      <li>Auto-set "investigating" when investigation starts</li>
-      <li>Auto-reopen "resolved" on re-detection</li>
-      <li>Scheduled resolved-state verification</li>
-      <li>Batch status transitions</li>
+      <li>Rate-limit policies and enforcement</li>
+      <li>PostgreSQL-backed rate-limit storage</li>
+      <li>Cleanup and verification tests</li>
     </ul>
-    <div style="margin-top:10px;font-size:10px;color:#f78166;">📍 Add to: investigation-service.ts + issue-store.ts</div>
+  </div>
+
+  <div style="background:#161b22;border:1px solid #d29922;border-radius:10px;padding:16px;">
+    <span class="phase-label" style="background:#2d2000;color:#d29922;border-color:#d29922;">
+      Phase 9.8 · In Progress
+    </span>
+    <div style="font-size:13px;font-weight:700;color:#f0f6fc;margin:12px 0 8px;">
+      Production Environment Configuration
+    </div>
+    <ul style="font-size:11px;color:#8b949e;padding-left:14px;line-height:1.8;">
+      <li>9.8.1–9.8.5 complete</li>
+      <li>9.8.6 Neon migration verification in progress</li>
+      <li>9.8.7 documentation and deployment checklist pending</li>
+    </ul>
   </div>
 
   <div style="background:#161b22;border:1px solid #f78166;border-radius:10px;padding:16px;">
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-      <span class="phase-label pending-label">Phase 7</span>
+    <span class="phase-label pending-label">Phase 9.9 · Pending</span>
+    <div style="font-size:13px;font-weight:700;color:#f0f6fc;margin:12px 0 8px;">
+      Security &amp; Reliability Testing
     </div>
-    <div style="font-size:13px;font-weight:700;color:#f0f6fc;margin-bottom:8px;">Reliable Monitoring & Alerting</div>
     <ul style="font-size:11px;color:#8b949e;padding-left:14px;line-height:1.8;">
-      <li>Webhook / Slack / email alerting</li>
-      <li>Background polling for pending investigations</li>
-      <li>Retry logic on Manus API failures</li>
-      <li>Rate limiting on investigation creation</li>
+      <li>Security and permission checks</li>
+      <li>Failure and recovery scenarios</li>
+      <li>Production reliability verification</li>
     </ul>
-    <div style="margin-top:10px;font-size:10px;color:#f78166;">📍 New: agent/alerting/ folder</div>
   </div>
 
   <div style="background:#161b22;border:1px solid #f78166;border-radius:10px;padding:16px;">
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-      <span class="phase-label pending-label">Phase 8</span>
+    <span class="phase-label pending-label">Phase 9.10 · Pending</span>
+    <div style="font-size:13px;font-weight:700;color:#f0f6fc;margin:12px 0 8px;">
+      TypeScript &amp; Production Build Verification
     </div>
-    <div style="font-size:13px;font-weight:700;color:#f0f6fc;margin-bottom:8px;">Safe Remediation</div>
     <ul style="font-size:11px;color:#8b949e;padding-left:14px;line-height:1.8;">
-      <li>Apply code suggestions from AI diagnosis</li>
-      <li>Dry-run mode before applying fixes</li>
-      <li>Rollback mechanism</li>
-      <li>POST /api/agent/remediate/[issueId]</li>
+      <li>TypeScript verification</li>
+      <li>Production build verification</li>
+      <li>Resolve remaining production configuration issues</li>
     </ul>
-    <div style="margin-top:10px;font-size:10px;color:#f78166;">📍 New: agent/remediation/ folder</div>
-  </div>
-
-  <div style="background:#161b22;border:1px solid #f78166;border-radius:10px;padding:16px;">
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
-      <span class="phase-label pending-label">Phase 9</span>
-    </div>
-    <div style="font-size:13px;font-weight:700;color:#f0f6fc;margin-bottom:8px;">Testing & Production Readiness</div>
-    <ul style="font-size:11px;color:#8b949e;padding-left:14px;line-height:1.8;">
-      <li>Unit tests: health-analyzer, bottleneck-analyzer, route-matcher</li>
-      <li>Fill empty: project-scanner.ts, request-tracker.ts</li>
-      <li>Enable middleware (11proxy.ts)</li>
-      <li>Circuit breaker for Manus failures</li>
-    </ul>
-    <div style="margin-top:10px;font-size:10px;color:#f78166;">📍 Add: tests/ folder + fix dead files</div>
   </div>
 
 </div>
-
-<!-- ══════════════════════════════════════════════════════════════ -->
 <!-- EXAMPLE WALKTHROUGH -->
 <!-- ══════════════════════════════════════════════════════════════ -->
 <hr class="divider" />
@@ -917,7 +906,7 @@
     <span style="background:#1f3d7a;color:#388bfd;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0;">1</span>
     <div>
       <div style="font-size:12px;font-weight:600;color:#e6edf3;">POST /api/update-post is called 12 times. 9 return 500.</div>
-      <div style="font-size:11px;color:#8b949e;">withApiMonitoring() logs all 12 to SQLite. Each log includes .commit() timing (3100ms avg).</div>
+      <div style="font-size:11px;color:#8b949e;">withApiMonitoring() persists request logs to Neon PostgreSQL. Each log includes operation timings.</div>
     </div>
   </div>
 
@@ -941,7 +930,7 @@
     <span style="background:#1a1a2e;color:#a371f7;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0;">4</span>
     <div>
       <div style="font-size:12px;font-weight:600;color:#e6edf3;">Saved to files immediately.</div>
-      <div style="font-size:11px;color:#8b949e;">investigations.json: { id: "uuid-001", status: "processing", taskId: "manus_xyz" } · issues.json: { id: "issue-001", title: "Slow operation: .commit()", status: "open", occurrenceCount: 1 }</div>
+      <div style="font-size:11px;color:#8b949e;">agent_investigations: investigation record · agent_issues: deduplicated issue record. Both are persisted in Neon PostgreSQL.</div>
     </div>
   </div>
 
@@ -964,8 +953,7 @@
 </div>
 
 <div style="text-align:center;margin-top:60px;font-size:11px;color:#30363d;">
-  Generated from blog-frontend agent system · Phases 1–5 complete · Phases 6–9 pending
-</div>
+  Generated from blog-frontend agent system · Neon PostgreSQL runtime · Phase 9.8 in progress</div>
 
 </body>
 </html>
