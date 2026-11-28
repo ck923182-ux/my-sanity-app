@@ -1,0 +1,2 @@
+# Historical SQLite databases and backups (runtime uses Neon PostgreSQL)
+/data/

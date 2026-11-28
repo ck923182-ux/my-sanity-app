@@ -12,17 +12,22 @@ if (!secret || secret.length < 32) {
   );
 }
 
+const vercelUrl = process.env.VERCEL_URL;
+
+const authBaseURL =
+  process.env.BETTER_AUTH_URL ||
+  (vercelUrl
+    ? `https://${vercelUrl}`
+    : "http://localhost:3000");
+
 export const auth = betterAuth({
-database: postgres,
+  database: postgres,
 
   secret,
 
-  baseURL:
-    process.env.BETTER_AUTH_URL || "http://localhost:3000",
+  baseURL: authBaseURL,
 
-  trustedOrigins: [
-    process.env.BETTER_AUTH_URL || "http://localhost:3000",
-  ],
+  trustedOrigins: [authBaseURL],
 
   emailAndPassword: {
     enabled: true,

@@ -39,3 +39,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+
+# Local Sanity production and preview exports (do not commit)
+/sanity-export-inspection/
+/sanity-preview-verification/
+/sanity-production-backup-2026-11-28.tar.gz
+/sanity-preview-verification-2026-11-28.tar.gz
