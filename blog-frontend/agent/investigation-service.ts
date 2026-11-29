@@ -1,88 +1,35 @@
 
 import {
   createSourceAnalysisTask,
-} from "@/agent/ai/source-analysis-agent"
+} from "@/agent/ai/source-analysis-agent";
 
 import {
   addInvestigation,
-} from "@/agent/investigation-store"
+} from "@/agent/investigation-store";
 
 import {
   upsertIssue,
   updateIssueStatusForInvestigation,
-} from "@/agent/issue-store"
+} from "@/agent/issue-store";
 
-type SourceAnalysisResponse = {
-  success: boolean
-  found: boolean
-  apiPath?: string
-  filePath?: string
-  operations?: unknown[]
-
-  runtime?: {
-    duration: number
-    status: number
-    timestamp?: number
-    operations?: unknown[]
-  } | null
-
-  bottleneck?: {
-    name: string
-    duration: number
-    percentage: number
-  } | null
-
-  rootCause?: {
-    likelyCause: string
-    explanation: string
-    duration: number
-    bottleneckDuration: number
-    sourceLines: number[]
-  } | null
-
-  developerRecommendation?: {
-    priority: "high" | "medium" | "low"
-    title: string
-    recommendation: string
-    reason: string
-    sourceLines: number[]
-  } | null
-
-  sourceContext?: {
-    startLine: number
-    endLine: number
-    code: string
-  } | null
-}
+import {
+  analyzeApiSource,
+} from "@/agent/source-analysis-service";
 
 export async function createInvestigation(
   apiPath: string,
-  requestUrl: string,
+  _requestUrl: string,
 ) {
-  const sourceAnalysisUrl = new URL(
-    "/api/agent/source-analysis",
-    requestUrl,
-  )
+  // Analyze source directly instead of making an internal HTTP request.
+  // This avoids the missing admin-session cookie that caused HTTP 401.
+  const sourceAnalysis = await analyzeApiSource(apiPath);
 
-  sourceAnalysisUrl.searchParams.set("path", apiPath)
-
-  const sourceAnalysisResponse = await fetch(
-    sourceAnalysisUrl.toString(),
-    {
-      method: "GET",
-      cache: "no-store",
-    },
-  )
-
-  const sourceAnalysis =
-    (await sourceAnalysisResponse.json()) as SourceAnalysisResponse
-
-  if (!sourceAnalysisResponse.ok || !sourceAnalysis.success) {
-    throw new Error("Source analysis failed.")
+  if (!sourceAnalysis.success) {
+    throw new Error("Source analysis failed.");
   }
 
   if (!sourceAnalysis.found) {
-    throw new Error(`Source file not found for ${apiPath}.`)
+    throw new Error(`Source file not found for ${apiPath}.`);
   }
 
   // Create the existing Manus task. No additional task is created.
@@ -103,11 +50,11 @@ export async function createInvestigation(
       sourceAnalysis.developerRecommendation ?? null,
 
     sourceContext: sourceAnalysis.sourceContext ?? null,
-  })
+  });
 
-  const investigationId = crypto.randomUUID()
+  const investigationId = crypto.randomUUID();
 
-await addInvestigation({
+  await addInvestigation({
     id: investigationId,
     apiPath,
     createdAt: Date.now(),
@@ -127,7 +74,7 @@ await addInvestigation({
     },
 
     ai: null,
-  })
+  });
 
   const issue = await upsertIssue({
     apiPath,
@@ -149,12 +96,9 @@ await addInvestigation({
             sourceAnalysis.developerRecommendation.sourceLines,
         }
       : null,
-  })
+  });
 
-  // Mark the linked issue as investigating.
-
-  // Mark the linked issue as investigating.
- const updatedIssue = await updateIssueStatusForInvestigation(
+  const updatedIssue = await updateIssueStatusForInvestigation(
     investigationId,
     "investigating",
   );
@@ -182,5 +126,4 @@ await addInvestigation({
     sourceAnalysis,
     issueId: updatedIssue?.id ?? issue.id,
   };
-
 }

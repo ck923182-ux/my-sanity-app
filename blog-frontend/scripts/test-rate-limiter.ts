@@ -1,7 +1,8 @@
 
 import { createHmac } from "node:crypto";
-import { loadEnvConfig } from "@next/env";
+import nextEnv from "@next/env";
 
+const { loadEnvConfig } = nextEnv;
 async function main() {
   loadEnvConfig(process.cwd());
 
@@ -30,10 +31,13 @@ async function main() {
   process.env.BETTER_AUTH_SECRET =
     "test-secret-for-rate-limiter-testing-only-123456789";
 
-  const { postgres } = await import("../agent/runtime/postgres");
-  const { consumeRateLimit } = await import(
-    "../agent/runtime/rate-limiter"
-  );
+const postgresUrl = new URL("../agent/runtime/postgres.ts", import.meta.url);
+const { postgres } = await import(postgresUrl.href);
+  const rateLimiterUrl = new URL(
+  "../agent/runtime/rate-limiter.ts",
+  import.meta.url,
+);
+const { consumeRateLimit } = await import(rateLimiterUrl.href);
 
   const userA = `test-admin-a-${Date.now()}`;
   const userB = `test-admin-b-${Date.now()}`;

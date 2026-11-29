@@ -1,7 +1,7 @@
-
 import { randomUUID } from "node:crypto";
-import { loadEnvConfig } from "@next/env";
+import nextEnv from "@next/env";
 
+const { loadEnvConfig } = nextEnv;
 async function main() {
   loadEnvConfig(process.cwd());
 
@@ -31,16 +31,21 @@ async function main() {
   const triggerName = `fail_request_log_delete_${suffix}`;
   const functionName = `fail_request_log_delete_fn_${suffix}`;
 
-  let postgres:
-    | typeof import("../agent/runtime/postgres").postgres
-    | undefined;
+  let postgres: typeof import("../agent/runtime/postgres").postgres | undefined;
 
   let triggerCreated = false;
   let functionCreated = false;
 
   try {
-    const database = await import("../agent/runtime/postgres");
-    postgres = database.postgres;
+    const postgresUrl = new URL(
+      "../agent/runtime/postgres.ts",
+      import.meta.url,
+    );
+
+    const database = await import(postgresUrl.href);
+    const databasePostgres = database.postgres;
+
+    postgres = databasePostgres;
 
     const { addRequestLog, getRequestLogs, getRequestLogCount } =
       await import("../agent/store");
@@ -58,7 +63,7 @@ async function main() {
 
     // Create a statement-level trigger.
     // PostgreSQL executes it even if the DELETE affects zero rows.
-    await postgres.query(`
+    await databasePostgres.query(`
       CREATE OR REPLACE FUNCTION public."${functionName}"()
       RETURNS trigger
       LANGUAGE plpgsql
@@ -71,8 +76,8 @@ async function main() {
 
     functionCreated = true;
 
-    await postgres.query(`
-      CREATE TRIGGER "${triggerName}"
+await databasePostgres.query(`
+        CREATE TRIGGER "${triggerName}"
       BEFORE DELETE ON public.api_request_logs
       FOR EACH STATEMENT
       EXECUTE FUNCTION public."${functionName}"();
@@ -98,16 +103,14 @@ async function main() {
     } catch (error) {
       transactionFailed = true;
 
-      const message =
-        error instanceof Error ? error.message : "Unknown error";
+      const message = error instanceof Error ? error.message : "Unknown error";
 
       expectedFailureVerified = message.includes(
         "EXPECTED REQUEST LOG CLEANUP FAILURE",
       );
 
       console.log("EXPECTED REQUEST-LOG TRANSACTION FAILURE:", {
-        errorName:
-          error instanceof Error ? error.name : "UnknownError",
+        errorName: error instanceof Error ? error.name : "UnknownError",
         expectedFailureVerified,
       });
     }
@@ -166,9 +169,7 @@ async function main() {
 
       if (functionCreated) {
         await postgres
-          .query(
-            `DROP FUNCTION IF EXISTS public."${functionName}"()`,
-          )
+          .query(`DROP FUNCTION IF EXISTS public."${functionName}"()`)
           .catch(() => {
             process.exitCode = 1;
             console.error(
@@ -179,10 +180,7 @@ async function main() {
 
       // Remove only this test's record, if it was unexpectedly persisted.
       await postgres
-        .query(
-          `DELETE FROM public.api_request_logs WHERE id = $1`,
-          [testLogId],
-        )
+        .query(`DELETE FROM public.api_request_logs WHERE id = $1`, [testLogId])
         .catch(() => {
           process.exitCode = 1;
           console.error("Failed to clean up the test request log.");

@@ -1,6 +1,8 @@
 
 import { randomBytes } from "node:crypto";
-import { loadEnvConfig } from "@next/env";
+import nextEnv from "@next/env";
+
+const { loadEnvConfig } = nextEnv;
 import { Pool } from "@neondatabase/serverless";
 
 async function main() {
@@ -82,11 +84,18 @@ async function main() {
     // Configure application PostgreSQL before importing its runtime.
     process.env.DATABASE_URL = restrictedUrl.toString();
 
-    const databaseModule = await import("../agent/runtime/postgres");
-    postgres = databaseModule.postgres;
+   const postgresUrl = new URL(
+  "../agent/runtime/postgres.ts",
+  import.meta.url,
+);
+
+const databaseModule = await import(postgresUrl.href);
+const databasePostgres = databaseModule.postgres;
+
+postgres = databasePostgres;
 
     // Confirm the application pool uses the restricted testing role.
-    const connectionResult = await postgres.query(`
+    const connectionResult = await databasePostgres.query(`
       SELECT
         current_database() AS database_name,
         current_user AS connected_user

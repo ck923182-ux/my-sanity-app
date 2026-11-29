@@ -1,5 +1,6 @@
-import { loadEnvConfig } from "@next/env";
+import nextEnv from "@next/env";
 
+const { loadEnvConfig } = nextEnv;
 loadEnvConfig(process.cwd());
 
 async function main() {
@@ -16,7 +17,8 @@ async function main() {
 
   process.env.DATABASE_URL = testUrl;
 
-  const { postgres } = await import("../agent/runtime/postgres");
+  const postgresUrl = new URL("../agent/runtime/postgres.ts", import.meta.url);
+const { postgres } = await import(postgresUrl.href);
 
   try {
     const result = await postgres.query(

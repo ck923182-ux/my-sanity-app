@@ -1,6 +1,7 @@
-
 import { randomUUID } from "node:crypto";
-import { loadEnvConfig } from "@next/env";
+import nextEnv from "@next/env";
+
+const { loadEnvConfig } = nextEnv;
 
 async function main() {
   loadEnvConfig(process.cwd());
@@ -27,14 +28,14 @@ async function main() {
 
   const suffix = randomUUID().replace(/-/g, "");
   const prefix = `rollback-test-${suffix}-`;
+
   const cleanupFunction = `fail_cleanup_${suffix}`;
   const updateFunction = `fail_update_${suffix}`;
+
   const cleanupTrigger = `fail_cleanup_trigger_${suffix}`;
   const updateTrigger = `fail_update_trigger_${suffix}`;
 
-  let postgres:
-    | typeof import("../agent/runtime/postgres").postgres
-    | undefined;
+  let postgres: typeof import("../agent/runtime/postgres").postgres | undefined;
 
   let cleanupTriggerCreated = false;
   let updateTriggerCreated = false;
@@ -42,17 +43,35 @@ async function main() {
   let updateFunctionCreated = false;
 
   try {
-    const database = await import("../agent/runtime/postgres");
-    postgres = database.postgres;
+    const postgresUrl = new URL(
+      "../agent/runtime/postgres.ts",
+      import.meta.url,
+    );
+    const database = (await import(
+      postgresUrl.href
+    )) as typeof import("../agent/runtime/postgres");
+
+    const databasePostgres = database.postgres;
+
+    postgres = databasePostgres;
+
+    const investigationStoreUrl = new URL(
+      "../agent/investigation-store.ts",
+      import.meta.url,
+    );
+
+    const investigationStore = (await import(
+      investigationStoreUrl.href
+    )) as typeof import("../agent/investigation-store");
 
     const {
       addInvestigation,
       getInvestigations,
       getInvestigationById,
       updateInvestigation,
-    } = await import("../agent/investigation-store");
+    } = investigationStore;
 
-    const countResult = await postgres.query<{
+    const countResult = await databasePostgres.query<{
       total: string;
       minimum_created_at: string | null;
     }>(`
@@ -80,9 +99,8 @@ async function main() {
     const firstCreatedAt = minimumCreatedAt - seedCount - 100;
 
     const originalRecords = await getInvestigations();
-    const originalIds = new Set(
-      originalRecords.map((item) => item.id),
-    );
+
+    const originalIds = new Set(originalRecords.map((item) => item.id));
 
     // Seed only enough records to reach the retention limit.
     // Their timestamps are older than existing records.
@@ -108,7 +126,7 @@ async function main() {
     const newInvestigationId = `${prefix}investigation-101`;
 
     // Create a PostgreSQL trigger that forces retention cleanup to fail.
-    await postgres.query(`
+    await databasePostgres.query(`
       CREATE FUNCTION ${cleanupFunction}()
       RETURNS trigger
       LANGUAGE plpgsql
@@ -118,14 +136,16 @@ async function main() {
       END;
       $$;
     `);
+
     cleanupFunctionCreated = true;
 
-    await postgres.query(`
+    await databasePostgres.query(`
       CREATE TRIGGER ${cleanupTrigger}
       BEFORE DELETE ON agent_investigations
       FOR EACH ROW
       EXECUTE FUNCTION ${cleanupFunction}();
     `);
+
     cleanupTriggerCreated = true;
 
     let creationTransactionFailed = false;
@@ -142,20 +162,18 @@ async function main() {
       creationTransactionFailed = true;
 
       console.log("EXPECTED INVESTIGATION CREATION FAILURE:", {
-        errorName:
-          error instanceof Error ? error.name : "UnknownError",
+        errorName: error instanceof Error ? error.name : "UnknownError",
       });
     }
 
-    const investigationsAfterCreationFailure =
-      await getInvestigations();
+    const investigationsAfterCreationFailure = await getInvestigations();
 
     const currentIds = new Set(
       investigationsAfterCreationFailure.map((item) => item.id),
     );
 
-    const originalInvestigationsPreserved = [...originalIds].every(
-      (id) => currentIds.has(id),
+    const originalInvestigationsPreserved = [...originalIds].every((id) =>
+      currentIds.has(id),
     );
 
     const seedInvestigationsPreserved =
@@ -163,16 +181,16 @@ async function main() {
         item.id.startsWith(`${prefix}seed-`),
       ).length === seedCount;
 
-    const newInvestigationRolledBack =
-      !currentIds.has(newInvestigationId);
+    const newInvestigationRolledBack = !currentIds.has(newInvestigationId);
 
     // Remove the cleanup trigger before testing update rollback.
-    await postgres.query(
+    await databasePostgres.query(
       `DROP TRIGGER ${cleanupTrigger} ON agent_investigations`,
     );
+
     cleanupTriggerCreated = false;
 
-    await postgres.query(`
+    await databasePostgres.query(`
       CREATE FUNCTION ${updateFunction}()
       RETURNS trigger
       LANGUAGE plpgsql
@@ -182,19 +200,20 @@ async function main() {
       END;
       $$;
     `);
+
     updateFunctionCreated = true;
 
-    await postgres.query(`
+    await databasePostgres.query(`
       CREATE TRIGGER ${updateTrigger}
       BEFORE UPDATE ON agent_investigations
       FOR EACH ROW
       WHEN (OLD.id = '${seedId}')
       EXECUTE FUNCTION ${updateFunction}();
     `);
+
     updateTriggerCreated = true;
 
-    const originalInvestigation =
-      await getInvestigationById(seedId);
+    const originalInvestigation = await getInvestigationById(seedId);
 
     let updateTransactionFailed = false;
 
@@ -207,13 +226,11 @@ async function main() {
       updateTransactionFailed = true;
 
       console.log("EXPECTED INVESTIGATION UPDATE FAILURE:", {
-        errorName:
-          error instanceof Error ? error.name : "UnknownError",
+        errorName: error instanceof Error ? error.name : "UnknownError",
       });
     }
 
-    const investigationAfterUpdateFailure =
-      await getInvestigationById(seedId);
+    const investigationAfterUpdateFailure = await getInvestigationById(seedId);
 
     const originalInvestigationPreserved =
       JSON.stringify(investigationAfterUpdateFailure) ===
@@ -238,8 +255,7 @@ async function main() {
       originalInvestigationPreserved,
       countBefore,
       countAfterSeeding,
-      countAfterCreationFailure:
-        investigationsAfterCreationFailure.length,
+      countAfterCreationFailure: investigationsAfterCreationFailure.length,
       result: passed ? "PASS" : "FAIL",
     });
 
@@ -248,47 +264,109 @@ async function main() {
     }
   } finally {
     if (postgres) {
+      let cleanupFailed = false;
+
       // Remove test triggers before deleting test records.
       if (cleanupTriggerCreated) {
-        await postgres
-          .query(
+        try {
+          await postgres.query(
             `DROP TRIGGER IF EXISTS ${cleanupTrigger} ON agent_investigations`,
-          )
-          .catch(() => {});
+          );
+        } catch (error) {
+          cleanupFailed = true;
+          console.error("CLEANUP TRIGGER REMOVAL FAILED:", error);
+        }
       }
 
       if (updateTriggerCreated) {
-        await postgres
-          .query(
+        try {
+          await postgres.query(
             `DROP TRIGGER IF EXISTS ${updateTrigger} ON agent_investigations`,
-          )
-          .catch(() => {});
+          );
+        } catch (error) {
+          cleanupFailed = true;
+          console.error("UPDATE TRIGGER REMOVAL FAILED:", error);
+        }
       }
 
       if (cleanupFunctionCreated) {
-        await postgres
-          .query(`DROP FUNCTION IF EXISTS ${cleanupFunction}()`)
-          .catch(() => {});
+        try {
+          await postgres.query(`DROP FUNCTION IF EXISTS ${cleanupFunction}()`);
+        } catch (error) {
+          cleanupFailed = true;
+          console.error("CLEANUP FUNCTION REMOVAL FAILED:", error);
+        }
       }
 
       if (updateFunctionCreated) {
-        await postgres
-          .query(`DROP FUNCTION IF EXISTS ${updateFunction}()`)
-          .catch(() => {});
+        try {
+          await postgres.query(`DROP FUNCTION IF EXISTS ${updateFunction}()`);
+        } catch (error) {
+          cleanupFailed = true;
+          console.error("UPDATE FUNCTION REMOVAL FAILED:", error);
+        }
       }
 
-      await postgres
-        .query(
+      // Delete only records created by this test run.
+      try {
+        await postgres.query(
           `DELETE FROM agent_investigations WHERE id LIKE $1`,
           [`${prefix}%`],
-        )
-        .catch((error) => {
-          console.error("TEST DATA CLEANUP FAILED:", {
-            errorName:
-              error instanceof Error ? error.name : "UnknownError",
-          });
-          process.exitCode = 1;
+        );
+
+        const remainingResult = await postgres.query<{
+          total: string;
+        }>(
+          `SELECT COUNT(*)::text AS total
+           FROM agent_investigations
+           WHERE id LIKE $1`,
+          [`${prefix}%`],
+        );
+
+        const remainingRecords = Number(remainingResult.rows[0]?.total ?? 0);
+
+        console.log("TEST DATA CLEANUP:", {
+          remainingRecords,
+          result: remainingRecords === 0 ? "PASS" : "FAIL",
         });
+
+        if (remainingRecords !== 0) {
+          cleanupFailed = true;
+        }
+      } catch (error) {
+        cleanupFailed = true;
+        console.error("TEST DATA CLEANUP FAILED:", error);
+      }
+
+      // Verify temporary trigger functions are gone.
+      try {
+        const objectResult = await postgres.query<{
+          total: string;
+        }>(
+          `SELECT COUNT(*)::text AS total
+           FROM pg_proc
+           WHERE proname IN ($1, $2)`,
+          [cleanupFunction, updateFunction],
+        );
+
+        const remainingObjects = Number(objectResult.rows[0]?.total ?? 0);
+
+        console.log("TEMPORARY FUNCTION CLEANUP:", {
+          remainingObjects,
+          result: remainingObjects === 0 ? "PASS" : "FAIL",
+        });
+
+        if (remainingObjects !== 0) {
+          cleanupFailed = true;
+        }
+      } catch (error) {
+        cleanupFailed = true;
+        console.error("TEMPORARY FUNCTION VERIFICATION FAILED:", error);
+      }
+
+      if (cleanupFailed) {
+        process.exitCode = 1;
+      }
 
       await postgres.end();
     }
@@ -297,10 +375,9 @@ async function main() {
 
 main().catch((error) => {
   console.error("TEST EXECUTION FAILED:", {
-    errorName:
-      error instanceof Error ? error.name : "UnknownError",
-    message:
-      error instanceof Error ? error.message : "Unknown error",
+    errorName: error instanceof Error ? error.name : "UnknownError",
+    message: error instanceof Error ? error.message : "Unknown error",
   });
+
   process.exitCode = 1;
 });

@@ -1,7 +1,9 @@
 
-import { randomBytes, randomUUID } from "node:crypto";
-import { loadEnvConfig } from "@next/env";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Pool } from "@neondatabase/serverless";
+import nextEnv from "@next/env";
+
+const { loadEnvConfig } = nextEnv;
 
 let currentStage = "initialization";
 let failureStage: string | undefined;
@@ -57,6 +59,12 @@ async function main() {
   const policyName = `fail_issue_read_${suffix}`;
   const functionName = `fail_issue_read_function_${suffix}`;
 
+  const testSecret = "phase-9-4-isolated-test-secret-123456789";
+
+  const requestFingerprint = createHmac("sha256", testSecret)
+    .update(["GET", testPath, "", ""].join(":"))
+    .digest("hex");
+
   try {
     currentStage = "verify restricted role";
 
@@ -106,9 +114,7 @@ async function main() {
     // The application stores must use the restricted role.
     // Set this before importing the PostgreSQL runtime.
     process.env.DATABASE_URL = restrictedUrl.toString();
-
-    process.env.BETTER_AUTH_SECRET =
-      "phase-9-4-isolated-test-secret-123456789";
+    process.env.BETTER_AUTH_SECRET = testSecret;
 
     currentStage = "verify initial RLS state";
 
@@ -126,10 +132,7 @@ async function main() {
       throw new Error("Could not find public.agent_issues.");
     }
 
-    if (
-      rlsState.rows[0].rls_enabled ||
-      rlsState.rows[0].rls_forced
-    ) {
+    if (rlsState.rows[0].rls_enabled || rlsState.rows[0].rls_forced) {
       throw new Error(
         "agent_issues already has RLS enabled. Refusing to overwrite its existing security configuration.",
       );
@@ -137,7 +140,15 @@ async function main() {
 
     currentStage = "import PostgreSQL runtime";
 
-    const databaseModule = await import("../agent/runtime/postgres");
+    const postgresUrl = new URL(
+      "../agent/runtime/postgres.ts",
+      import.meta.url,
+    );
+
+    const databaseModule = (await import(
+      postgresUrl.href
+    )) as typeof import("../agent/runtime/postgres");
+
     postgres = databaseModule.postgres;
 
     currentStage = "verify restricted database connection";
@@ -159,23 +170,52 @@ async function main() {
 
     currentStage = "import request-log store";
 
-    const { addRequestLog, getRequestLogs } =
-      await import("../agent/store");
+    const storeUrl = new URL("../agent/store.ts", import.meta.url);
+
+    const storeModule = (await import(
+      storeUrl.href
+    )) as typeof import("../agent/store");
+
+    const { addRequestLog, getRequestLogs } = storeModule;
 
     currentStage = "import issue store";
 
-    const { upsertIssue, getIssues } =
-      await import("../agent/issue-store");
+    const issueStoreUrl = new URL(
+      "../agent/issue-store.ts",
+      import.meta.url,
+    );
+
+    const issueStoreModule = (await import(
+      issueStoreUrl.href
+    )) as typeof import("../agent/issue-store");
+
+    const { upsertIssue, getIssues } = issueStoreModule;
 
     currentStage = "import investigation store";
 
-    const { getInvestigations } =
-      await import("../agent/investigation-store");
+    const investigationStoreUrl = new URL(
+      "../agent/investigation-store.ts",
+      import.meta.url,
+    );
+
+    const investigationStoreModule = (await import(
+      investigationStoreUrl.href
+    )) as typeof import("../agent/investigation-store");
+
+    const { getInvestigations } = investigationStoreModule;
 
     currentStage = "import API monitor";
 
-    const { monitorApi } =
-      await import("../agent/runtime/api-monitor");
+    const monitorUrl = new URL(
+      "../agent/runtime/api-monitor.ts",
+      import.meta.url,
+    );
+
+    const monitorModule = (await import(
+      monitorUrl.href
+    )) as typeof import("../agent/runtime/api-monitor");
+
+    const { monitorApi } = monitorModule;
 
     // Seed the test issue before enabling RLS.
     currentStage = "seed isolated issue";
@@ -255,8 +295,9 @@ async function main() {
       const message =
         error instanceof Error ? error.message : String(error);
 
-      issueReadFailureVerified =
-        message.includes("EXPECTED ISSUE STORE READ FAILURE");
+      issueReadFailureVerified = message.includes(
+        "EXPECTED ISSUE STORE READ FAILURE",
+      );
 
       console.log("\nEXPECTED RESTRICTED ISSUE-STORE FAILURE:");
       console.dir(error, { depth: 10 });
@@ -286,16 +327,16 @@ async function main() {
       });
     }
 
-   console.error = (...args: Parameters<typeof console.error>) => {
-  if (
-    typeof args[0] === "string" &&
-    args[0].startsWith("AUTOMATIC INVESTIGATION FAILED")
-  ) {
-    automaticInvestigationFailureObserved = true;
-  }
+    console.error = (...args: Parameters<typeof console.error>) => {
+      if (
+        typeof args[0] === "string" &&
+        args[0].startsWith("AUTOMATIC INVESTIGATION FAILED")
+      ) {
+        automaticInvestigationFailureObserved = true;
+      }
 
-  originalConsoleError(...args);
-};
+      originalConsoleError(...args);
+    };
 
     let handlerExecutionCount = 0;
 
@@ -336,9 +377,7 @@ async function main() {
 
     const logs = await getRequestLogs();
 
-    const matchingLogs = logs.filter(
-      (log) => log.path === testPath,
-    );
+    const matchingLogs = logs.filter((log) => log.path === testPath);
 
     currentStage = "read final investigations";
 
@@ -349,8 +388,7 @@ async function main() {
     );
 
     const newInvestigationCount =
-      testInvestigationsAfter.length -
-      initialTestInvestigations.length;
+      testInvestigationsAfter.length - initialTestInvestigations.length;
 
     const passed =
       issueReadFailureVerified &&
@@ -450,13 +488,9 @@ async function main() {
       await adminPool.query(
         `
           DELETE FROM api_request_reservations
-          WHERE request_id IN (
-            SELECT id
-            FROM api_request_logs
-            WHERE path = $1
-          )
+          WHERE fingerprint = $1
         `,
-        [testPath],
+        [requestFingerprint],
       );
 
       currentStage = "delete test request logs";

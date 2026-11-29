@@ -340,12 +340,22 @@ export async function monitorApi<T extends Response>(
   return response;
 }
 
-export function withApiMonitoring<T extends ApiRouteHandler>(handler: T): T {
-  const wrappedHandler = async (request: Request, context?: unknown) => {
+
+export function withApiMonitoring(
+  handler: ApiRouteHandler,
+): (
+  request: Request,
+  context?: unknown,
+) => Promise<Response> {
+  const wrappedHandler = async (
+    request: Request,
+    context?: unknown,
+  ): Promise<Response> => {
     return monitorApi(request, (operations) =>
       Promise.resolve(handler(request, context, operations)),
     );
   };
 
-  return wrappedHandler as T;
+  return wrappedHandler;
 }
+

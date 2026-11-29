@@ -1,22 +1,27 @@
-
 import { randomUUID, createHmac } from "node:crypto";
-import { loadEnvConfig } from "@next/env";
+import nextEnv from "@next/env";
 
+const { loadEnvConfig } = nextEnv;
 async function main() {
   loadEnvConfig(process.cwd());
 
   const testDatabaseUrl = process.env.AGENT_TEST_DATABASE_URL;
   const productionDatabaseUrl = process.env.DATABASE_URL;
 
-  if (!testDatabaseUrl) {
-    throw new Error("AGENT_TEST_DATABASE_URL is missing.");
+  if (!testDatabaseUrl || !productionDatabaseUrl) {
+    throw new Error("Database configuration is missing.");
   }
 
+  const testUrl = new URL(testDatabaseUrl);
+  const productionUrl = new URL(productionDatabaseUrl);
+
   if (
-    productionDatabaseUrl &&
-    testDatabaseUrl === productionDatabaseUrl
+    testDatabaseUrl === productionDatabaseUrl ||
+    testUrl.hostname === productionUrl.hostname
   ) {
-    throw new Error("Test database must not be the production database.");
+    throw new Error(
+      "STOP: Test and production database endpoints must be different.",
+    );
   }
 
   // Ensure the PostgreSQL runtime connects to the testing branch.
@@ -25,10 +30,14 @@ async function main() {
   process.env.BETTER_AUTH_SECRET =
     "test-secret-for-rate-limiter-testing-only-123456789";
 
-  const { postgres } = await import("../agent/runtime/postgres");
-  const { consumeRateLimit } = await import(
-    "../agent/runtime/rate-limiter"
+  const postgresUrl = new URL("../agent/runtime/postgres.ts", import.meta.url);
+  const { postgres } = await import(postgresUrl.href);
+
+  const rateLimiterUrl = new URL(
+    "../agent/runtime/rate-limiter.ts",
+    import.meta.url,
   );
+  const { consumeRateLimit } = await import(rateLimiterUrl.href);
 
   const testId = randomUUID();
   const prefix = `rate-cleanup-${testId}-`;
@@ -153,12 +162,7 @@ async function main() {
     }
 
     // Cleanup interval should prevent another cleanup immediately.
-    await consumeRateLimit(
-      cleanupUser,
-      cleanupBucket,
-      5,
-      60_000,
-    );
+    await consumeRateLimit(cleanupUser, cleanupBucket, 5, 60_000);
 
     const secondCheckClient = await postgres.connect();
 
@@ -209,8 +213,7 @@ async function main() {
       activeBucketPreserved,
       expiredAfterSecondRequest,
       cleanupIntervalRespected: expiredAfterSecondRequest === 2,
-      rateLimitingStillWorks:
-        limitedFirst.allowed && !limitedSecond.allowed,
+      rateLimitingStillWorks: limitedFirst.allowed && !limitedSecond.allowed,
       result: passed ? "PASS" : "FAIL",
     });
 

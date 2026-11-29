@@ -1,7 +1,7 @@
+import { createHmac, randomUUID } from "node:crypto";
+import nextEnv from "@next/env";
 
-import { randomUUID } from "node:crypto";
-import { loadEnvConfig } from "@next/env";
-
+const { loadEnvConfig } = nextEnv;
 async function main() {
   loadEnvConfig(process.cwd());
 
@@ -26,18 +26,54 @@ async function main() {
   // Configure the Neon testing branch before importing database modules.
   process.env.DATABASE_URL = testDatabaseUrl;
 
-  process.env.BETTER_AUTH_SECRET =
-    "phase-9-4-isolated-test-secret-123456789";
+  const testSecret = "phase-9-4-isolated-test-secret-123456789";
+
+  process.env.BETTER_AUTH_SECRET = testSecret;
 
   const suffix = randomUUID();
   const testPath = `/api/test-monitor-handler-failure-${suffix}`;
   const testUrl = `http://localhost${testPath}`;
+  const testBody = JSON.stringify({
+    test: "handler-failure",
+  });
 
-  const { postgres } = await import("../agent/runtime/postgres");
+  const testFingerprint = createHmac("sha256", testSecret)
+    .update(["POST", testPath, "", testBody].join(":"))
+    .digest("hex");
+
+    const postgresUrl = new URL(
+    "../agent/runtime/postgres.ts",
+    import.meta.url,
+  );
+
+  const database = (await import(
+    postgresUrl.href
+  )) as typeof import("../agent/runtime/postgres");
+
+  const { postgres } = database;
 
   try {
-    const { monitorApi } = await import("../agent/runtime/api-monitor");
-    const { getRequestLogs } = await import("../agent/store");
+    const monitorUrl = new URL(
+      "../agent/runtime/api-monitor.ts",
+      import.meta.url,
+    );
+
+    const monitorModule = (await import(
+      monitorUrl.href
+    )) as typeof import("../agent/runtime/api-monitor");
+
+    const { monitorApi } = monitorModule;
+
+    const storeUrl = new URL(
+      "../agent/store.ts",
+      import.meta.url,
+    );
+
+    const storeModule = (await import(
+      storeUrl.href
+    )) as typeof import("../agent/store");
+
+    const { getRequestLogs } = storeModule;
 
     let handlerExecutionCount = 0;
 
@@ -54,9 +90,7 @@ async function main() {
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({
-            test: "handler-failure",
-          }),
+          body: testBody,
         }),
         async () => {
           handlerExecutionCount++;
@@ -69,13 +103,9 @@ async function main() {
 
     const logs = await getRequestLogs();
 
-    const matchingLogs = logs.filter(
-      (log) => log.path === testPath,
-    );
+    const matchingLogs = logs.filter((log) => log.path === testPath);
 
-    const failedLog = matchingLogs.find(
-      (log) => log.status === 500,
-    );
+    const failedLog = matchingLogs.find((log) => log.status === 500);
 
     const passed =
       handlerExecutionCount === 1 &&
@@ -110,8 +140,8 @@ async function main() {
 
       await client.query(
         `DELETE FROM api_request_reservations
-         WHERE fingerprint LIKE $1`,
-        [`POST:${testPath}:%`],
+   WHERE fingerprint = $1`,
+        [testFingerprint],
       );
 
       await client.query("COMMIT");

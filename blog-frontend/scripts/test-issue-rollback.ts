@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { loadEnvConfig } from "@next/env";
+import nextEnv from "@next/env";
 
+const { loadEnvConfig } = nextEnv;
 async function main() {
   loadEnvConfig(process.cwd());
 
@@ -35,8 +36,15 @@ async function main() {
   let triggerCreated = false;
 
   try {
-    const database = await import("../agent/runtime/postgres");
-    postgres = database.postgres;
+    const postgresUrl = new URL(
+      "../agent/runtime/postgres.ts",
+      import.meta.url,
+    );
+
+    const database = await import(postgresUrl.href);
+    const databasePostgres = database.postgres;
+
+    postgres = databasePostgres;
 
     const { upsertIssue, getIssues } = await import("../agent/issue-store");
 
@@ -74,8 +82,8 @@ async function main() {
     }
 
     // Create a trigger that forces the retention DELETE to fail.
-    await postgres.query(`
-      CREATE OR REPLACE FUNCTION "${functionName}"()
+    await databasePostgres.query(`
+  CREATE OR REPLACE FUNCTION "${functionName}"()
       RETURNS trigger
       LANGUAGE plpgsql
       AS $$
@@ -86,9 +94,8 @@ async function main() {
     `);
 
     functionCreated = true;
-
-    await postgres.query(`
-      CREATE TRIGGER "${triggerName}"
+    await databasePostgres.query(`
+  CREATE TRIGGER "${triggerName}"
       BEFORE DELETE ON agent_issues
       FOR EACH ROW
       EXECUTE FUNCTION "${functionName}"();
