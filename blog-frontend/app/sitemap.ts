@@ -2,8 +2,9 @@ import { MetadataRoute } from "next";
 import { client } from "@/lib/sanity";
 import { SITEMAP_POSTS_QUERY } from "@/lib/queries";
 
-const BASE_URL =
-  process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+const BASE_URL = (
+  process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"
+).replace(/\/+$/, "");
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const posts = await client.fetch(SITEMAP_POSTS_QUERY);

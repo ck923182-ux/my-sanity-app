@@ -1,0 +1,133 @@
+
+import {
+  createSourceAnalysisTask,
+} from "@/agent/ai/source-analysis-agent";
+
+import {
+  addInvestigation,
+} from "@/agent/investigation-store";
+
+import {
+  upsertIssue,
+  updateIssueStatusForInvestigation,
+} from "@/agent/issue-store";
+
+import {
+  analyzeApiSource,
+} from "@/agent/source-analysis-service";
+
+export async function createInvestigation(
+  apiPath: string,
+  _requestUrl: string,
+) {
+  // Analyze source directly instead of making an internal HTTP request.
+  // This avoids the missing admin-session cookie that caused HTTP 401.
+  const sourceAnalysis = await analyzeApiSource(apiPath);
+
+  if (!sourceAnalysis.success) {
+    throw new Error("Source analysis failed.");
+  }
+
+  if (!sourceAnalysis.found) {
+    throw new Error(
+      `No source file found for ${apiPath}. Make sure the route exists under app/api/ and has been called at least once with operation timings.`,
+    );
+  }
+
+  // Create the existing Manus task. No additional task is created.
+  const aiTask = await createSourceAnalysisTask({
+    apiPath,
+
+    runtime: sourceAnalysis.runtime
+      ? {
+          duration: sourceAnalysis.runtime.duration,
+          status: sourceAnalysis.runtime.status,
+        }
+      : null,
+
+    bottleneck: sourceAnalysis.bottleneck ?? null,
+    rootCause: sourceAnalysis.rootCause ?? null,
+
+    developerRecommendation:
+      sourceAnalysis.developerRecommendation ?? null,
+
+    sourceContext: sourceAnalysis.sourceContext ?? null,
+
+    securityFindings: sourceAnalysis.securityFindings ?? [],
+  });
+
+  const investigationId = crypto.randomUUID();
+
+  await addInvestigation({
+    id: investigationId,
+    apiPath,
+    createdAt: Date.now(),
+    status: "processing",
+    taskId: aiTask.taskId,
+
+    sourceAnalysis: {
+      filePath: sourceAnalysis.filePath,
+      runtime: sourceAnalysis.runtime ?? null,
+      bottleneck: sourceAnalysis.bottleneck ?? null,
+      rootCause: sourceAnalysis.rootCause ?? null,
+
+      developerRecommendation:
+        sourceAnalysis.developerRecommendation ?? null,
+
+      sourceContext: sourceAnalysis.sourceContext ?? null,
+    },
+
+    ai: null,
+  });
+
+  const issue = await upsertIssue({
+    apiPath,
+    investigationId,
+
+    priority:
+      sourceAnalysis.developerRecommendation?.priority ?? "medium",
+
+    bottleneck: sourceAnalysis.bottleneck ?? null,
+    rootCause: sourceAnalysis.rootCause ?? null,
+
+    recommendation: sourceAnalysis.developerRecommendation
+      ? {
+          title: sourceAnalysis.developerRecommendation.title,
+          recommendation:
+            sourceAnalysis.developerRecommendation.recommendation,
+          reason: sourceAnalysis.developerRecommendation.reason,
+          sourceLines:
+            sourceAnalysis.developerRecommendation.sourceLines,
+        }
+      : null,
+  });
+
+  const updatedIssue = await updateIssueStatusForInvestigation(
+    investigationId,
+    "investigating",
+  );
+
+  if (!updatedIssue) {
+    console.error("ISSUE LIFECYCLE UPDATE FAILED:", {
+      issueId: issue.id,
+      investigationId,
+      apiPath,
+    });
+  }
+
+  console.log("ISSUE LIFECYCLE UPDATED:", {
+    issueId: updatedIssue?.id ?? issue.id,
+    investigationId,
+    apiPath,
+    status: updatedIssue?.status ?? issue.status,
+    statusUpdateSucceeded: updatedIssue !== null,
+  });
+
+  return {
+    investigationId,
+    apiPath,
+    taskId: aiTask.taskId,
+    sourceAnalysis,
+    issueId: updatedIssue?.id ?? issue.id,
+  };
+}

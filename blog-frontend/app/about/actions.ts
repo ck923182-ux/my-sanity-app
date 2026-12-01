@@ -1,6 +1,6 @@
 "use server";
 
-import { client } from "@/lib/sanity";
+import { writeClient } from "@/lib/sanity-write";
 import { z } from "zod";
 
 const NewsSchema = z.object({
@@ -53,7 +53,7 @@ export async function NewsFormAction(
   }
 
   try {
-    await client.create({
+    await writeClient.create({
       _type: "newsletter",
       newslettername: "News Letter Form Entry",
       fullname: validated.data.fullname,
