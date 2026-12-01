@@ -29,7 +29,9 @@ export async function createInvestigation(
   }
 
   if (!sourceAnalysis.found) {
-    throw new Error(`Source file not found for ${apiPath}.`);
+    throw new Error(
+      `No source file found for ${apiPath}. Make sure the route exists under app/api/ and has been called at least once with operation timings.`,
+    );
   }
 
   // Create the existing Manus task. No additional task is created.
@@ -50,6 +52,8 @@ export async function createInvestigation(
       sourceAnalysis.developerRecommendation ?? null,
 
     sourceContext: sourceAnalysis.sourceContext ?? null,
+
+    securityFindings: sourceAnalysis.securityFindings ?? [],
   });
 
   const investigationId = crypto.randomUUID();

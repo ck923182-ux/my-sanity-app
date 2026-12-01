@@ -4,7 +4,18 @@ import path from "path"
 
 const API_ROOT = path.join(process.cwd(), "app", "api")
 
+// Cache the route file list for the lifetime of the process.
+// In development the list rarely changes; in production it never does.
+let _routeFileCache: string[] | null = null
+
 function getRouteFiles(directory: string): string[] {
+  if (_routeFileCache) return _routeFileCache
+
+  _routeFileCache = scanRouteFiles(directory)
+  return _routeFileCache
+}
+
+function scanRouteFiles(directory: string): string[] {
   if (!fs.existsSync(directory)) {
     return []
   }
@@ -19,7 +30,7 @@ function getRouteFiles(directory: string): string[] {
     const fullPath = path.join(directory, entry.name)
 
     if (entry.isDirectory()) {
-      files.push(...getRouteFiles(fullPath))
+      files.push(...scanRouteFiles(fullPath))
       continue
     }
 
@@ -30,6 +41,9 @@ function getRouteFiles(directory: string): string[] {
 
   return files
 }
+
+// Cache resolved paths: raw path → normalised route string | null
+const _resolvedCache = new Map<string, string | null>()
 
 function routeSegmentsMatch(
   actualSegments: string[],

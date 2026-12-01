@@ -5,6 +5,7 @@ import { measureOperation, type OperationTiming } from "./operation-monitor";
 import { checkApiRecovery } from "../recovery-service";
 import { createHmac } from "node:crypto";
 import { resolveApiRoute } from "./route-matcher";
+import { extractCallerInfo } from "./caller-info";
 
 function getSafeErrorDetails(error: unknown) {
   if (error instanceof Error) {
@@ -155,12 +156,24 @@ type MonitoringLog = {
   duplicateOf?: string;
   duplicateCount: number;
   operations: OperationTiming[];
+  // Caller identity
+  ip?: string;
+  country?: string;
+  platform?: string;
+  device?: string;
+  browser?: string;
 };
 
 async function processMonitoringLog(
   log: MonitoringLog,
   requestUrl: string,
 ): Promise<void> {
+  // Never store logs for the agent's own internal routes — they would flood
+  // the log table and hide real user API entries.
+  if (log.path.startsWith("/api/agent")) {
+    return;
+  }
+
   // Persist the request log. Persistence failures must not affect the API result.
   try {
     await addRequestLog(log);
@@ -239,6 +252,9 @@ export async function monitorApi<T extends Response>(
   const timestamp = Date.now();
   const requestId = crypto.randomUUID();
 
+  // Extract caller identity once up front — cheap, header-only
+  const caller = extractCallerInfo(request);
+
   let requestFingerprint = `MONITORING_BYPASS:${requestId}`;
 
   let duplicateInfo: {
@@ -300,6 +316,11 @@ export async function monitorApi<T extends Response>(
     duplicateOf: duplicateInfo.duplicateOf,
     duplicateCount: duplicateInfo.duplicateCount,
     operations: [...operationTimings],
+    ip:       caller.ip,
+    country:  caller.country,
+    platform: caller.platform,
+    device:   caller.device,
+    browser:  caller.browser,
   });
 
   let response: T;

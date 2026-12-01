@@ -281,6 +281,16 @@ export default function InvestigationDetailsPage() {
         </div>
       </div>
 
+      {/* Source file */}
+      {source?.filePath && (
+        <div className="rounded-xl border bg-white p-5">
+          <p className="text-sm text-gray-500">Source File</p>
+          <p className="mt-2 break-all font-mono text-sm font-semibold text-slate-800">
+            {source.filePath}
+          </p>
+        </div>
+      )}
+
       {/* Bottleneck */}
 
       <div className="rounded-xl border bg-white p-6">

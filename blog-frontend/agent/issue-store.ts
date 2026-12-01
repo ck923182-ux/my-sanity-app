@@ -500,3 +500,7 @@ export async function updateIssueStatusForInvestigation(
     client.release();
   }
 }
+
+export async function clearIssues(): Promise<void> {
+  await postgres.query("DELETE FROM agent_issues");
+}

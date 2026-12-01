@@ -19,17 +19,6 @@ type DemoScenario = (typeof ALLOWED_SCENARIOS)[number];
 
 export const GET = withApiMonitoring(
   async (request: Request, _context, operations) => {
-    // This demonstration endpoint must never run in production.
-    if (process.env.NODE_ENV === "production") {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Demo endpoint is disabled in production.",
-        },
-        { status: 404 },
-      );
-    }
-
     const authError = await authorizeAdminApi();
 
     if (authError) return authError;

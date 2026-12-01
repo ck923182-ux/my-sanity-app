@@ -73,6 +73,10 @@ async function loadInvestigations() {
 
     const data = await response.json()
 
+    if (!data.success) {
+      throw new Error(data.message || "Failed to load investigations.")
+    }
+
     const investigations: Investigation[] =
       data.investigations || []
 
@@ -135,6 +139,11 @@ async function loadInvestigations() {
     console.error(
       "Failed to load investigations:",
       error
+    )
+    setError(
+      error instanceof Error
+        ? error.message
+        : "Failed to load investigations."
     )
   } finally {
     // IMPORTANT: always stop loading

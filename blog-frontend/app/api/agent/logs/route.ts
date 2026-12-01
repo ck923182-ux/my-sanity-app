@@ -1,15 +1,15 @@
 import { NextResponse } from "next/server";
 
-import { getRequestLogs } from "@/agent/store";
-
+import { getRequestLogsPaginated } from "@/agent/store";
 import { authorizeAdminApi, getCurrentSession } from "@/auth/guards";
-
 import { consumeRateLimit } from "@/agent/runtime/rate-limiter";
 import { withApiMonitoring } from "@/agent/runtime/api-monitor";
 
-export const GET = withApiMonitoring(async (_request: Request) => {
-  const authError = await authorizeAdminApi();
+const DEFAULT_LIMIT = 10;
+const MAX_LIMIT = 100;
 
+export const GET = withApiMonitoring(async (request: Request) => {
+  const authError = await authorizeAdminApi();
   if (authError) return authError;
 
   try {
@@ -17,10 +17,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
 
     if (!session) {
       return NextResponse.json(
-        {
-          success: false,
-          message: "Authentication required.",
-        },
+        { success: false, message: "Authentication required." },
         { status: 401 },
       );
     }
@@ -50,9 +47,24 @@ export const GET = withApiMonitoring(async (_request: Request) => {
       );
     }
 
-    const logs = await getRequestLogs();
+    const url = new URL(request.url);
+    const pageParam = Number(url.searchParams.get("page") ?? "1");
+    const limitParam = Number(url.searchParams.get("limit") ?? DEFAULT_LIMIT);
+
+    const page = Number.isFinite(pageParam) && pageParam >= 1 ? Math.floor(pageParam) : 1;
+    const limit = Number.isFinite(limitParam) && limitParam >= 1
+      ? Math.min(Math.floor(limitParam), MAX_LIMIT)
+      : DEFAULT_LIMIT;
+
+    const offset = (page - 1) * limit;
+
+    const { logs, total } = await getRequestLogsPaginated(limit, offset);
+
     return NextResponse.json({
-      total: logs.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
       logs,
     });
   } catch (error) {
@@ -63,9 +75,7 @@ export const GET = withApiMonitoring(async (_request: Request) => {
     });
 
     return NextResponse.json(
-      {
-        error: "Unable to retrieve API request logs.",
-      },
+      { error: "Unable to retrieve API request logs." },
       { status: 500 },
     );
   }

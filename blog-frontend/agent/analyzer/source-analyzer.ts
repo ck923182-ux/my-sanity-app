@@ -146,6 +146,28 @@ export function analyzeSource(
     }
   }
 
+  // Also capture every operations.measure("name", ...) call so that custom
+  // named operations registered at runtime can be mapped back to source lines.
+  const measureRegex = /operations(?:\s*!\s*)?\.measure\s*\(\s*["'`]([^"'`]+)["'`]/g;
+  let measureMatch: RegExpExecArray | null;
+
+  while ((measureMatch = measureRegex.exec(source)) !== null) {
+    const operationName = measureMatch[1];
+    const line = getLineNumber(source, measureMatch.index);
+    const lineStart = source.lastIndexOf("\n", measureMatch.index) + 1;
+    const lineEnd = source.indexOf("\n", measureMatch.index);
+    const code = source
+      .slice(lineStart, lineEnd === -1 ? source.length : lineEnd)
+      .trim();
+
+    operations.push({
+      name: operationName,
+      type: "unknown",
+      line,
+      code,
+    });
+  }
+
   operations.sort(
     (a, b) => a.line - b.line
   );

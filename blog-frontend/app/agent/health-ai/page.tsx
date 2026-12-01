@@ -41,7 +41,7 @@ type SourceScanData = {
 type DiagnosisResponse = {
   success: boolean;
   message?: string;
-  status?: "running" | "completed";
+  status?: "running" | "pending" | "completed" | "failed" | "timed_out";
   taskId?: string;
   api?: ApiHealth;
   diagnosis?: DiagnosisData;
@@ -224,32 +224,28 @@ export default function HealthAiPage() {
           throw new Error(result.message || "Failed to retrieve diagnosis");
         }
 
-        if (result.status !== "running" && result.status !== "completed") {
+        // API returns: pending | completed | failed | timed_out
+        // Treat pending as still running.
+        if (result.status === "failed" || result.status === "timed_out") {
+          throw new Error(
+            result.message ?? "AI health diagnosis failed. Please try again.",
+          );
+        }
+
+        if (
+          result.status !== "running" &&
+          result.status !== "completed" &&
+          result.status !== "pending"
+        ) {
           throw new Error(
             "The diagnosis endpoint returned an unexpected task status.",
           );
         }
 
-        mergeDiagnosisResponse(result);
-
         if (result.status === "completed") {
+          mergeDiagnosisResponse(result);
           setPolling(false);
-
-          // The polling endpoint may omit `api`.
-          // Use the preserved API data from the first response.
-          const apiPath = result.api?.path ?? originalApiPath;
-
-          // Read the merged data's API path from the
-          // initial response if the polling response omits it.
-          if (apiPath) {
-            await scanSource(apiPath, runId);
-          } else {
-            // The initial API is retained in component state.
-            // The task's API path is also captured below
-            // through the active diagnosis response.
-            setSourceLoading(false);
-          }
-
+          // Source scan already started when diagnosis was initiated.
           return;
         }
       }
@@ -320,17 +316,15 @@ export default function HealthAiPage() {
         // subsequent polling responses may not contain `api`.
         const originalApiPath = result.api?.path;
 
+        // Start source scan immediately — don't wait for AI.
+        if (originalApiPath) {
+          void scanSource(originalApiPath, runId);
+        }
+
         setPolling(true);
         setLoading(false);
 
         await pollDiagnosis(result.taskId, runId, result.api?.path);
-
-        // Polling merges its result into state. The original
-        // API path is available for source scanning after completion.
-        if (isCurrentRun(runId) && originalApiPath) {
-          // Source scanning is performed on completion below
-          // using the preserved API path.
-        }
       } else if (result.status === "completed" && result.api?.path) {
         await scanSource(result.api.path, runId);
       }

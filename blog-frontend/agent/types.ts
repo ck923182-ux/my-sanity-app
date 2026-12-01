@@ -6,28 +6,24 @@ export type OperationTiming = {
 
 export type ApiRequestLog = {
   id: string
-
   method: string
-
   path: string
-
   status: number
-
   duration: number
-
   timestamp: number
-
   userAgent?: string
-
   requestFingerprint?: string
-
   isDuplicate?: boolean
-
   duplicateOf?: string
-
   duplicateCount?: number
-
   operations?: OperationTiming[]
+
+  // Caller identity
+  ip?: string
+  country?: string
+  platform?: string   // e.g. "Windows", "macOS", "Linux", "iOS", "Android"
+  device?: string     // e.g. "Desktop", "Mobile", "Tablet"
+  browser?: string    // e.g. "Chrome", "Safari", "Firefox"
 }
 
 export type ApiStats = {

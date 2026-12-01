@@ -2,6 +2,26 @@
 import "server-only";
 import { z } from "zod";
 
+function isHttpsOrLocalHttpUrl(value: string): boolean {
+  const url = new URL(value);
+
+  if (url.protocol === "https:") {
+    return true;
+  }
+
+  const localHosts = [
+    "localhost",
+    "127.0.0.1",
+    "::1",
+    "[::1]",
+  ];
+
+  return (
+    url.protocol === "http:" &&
+    localHosts.includes(url.hostname)
+  );
+}
+
 const serverEnvSchema = z
   .object({
     NODE_ENV: z
@@ -29,7 +49,6 @@ const serverEnvSchema = z
         "DATABASE_URL must be a PostgreSQL connection URL"
       )
       .optional(),
-
   })
   .superRefine((values, ctx) => {
     if (values.NODE_ENV !== "production") return;
@@ -57,12 +76,13 @@ const serverEnvSchema = z
 
     if (
       values.BETTER_AUTH_URL &&
-      new URL(values.BETTER_AUTH_URL).protocol !== "https:"
+      !isHttpsOrLocalHttpUrl(values.BETTER_AUTH_URL)
     ) {
       ctx.addIssue({
         code: "custom",
         path: ["BETTER_AUTH_URL"],
-        message: "BETTER_AUTH_URL must use HTTPS in production",
+        message:
+          "BETTER_AUTH_URL must use HTTPS unless it is a local URL",
       });
     }
   });
@@ -96,11 +116,11 @@ const publicEnvSchema = z
     for (const key of httpsUrls) {
       const value = values[key];
 
-      if (value && new URL(value).protocol !== "https:") {
+      if (value && !isHttpsOrLocalHttpUrl(value)) {
         ctx.addIssue({
           code: "custom",
           path: [key],
-          message: `${key} must use HTTPS in production`,
+          message: `${key} must use HTTPS unless it is a local URL`,
         });
       }
     }

@@ -15,6 +15,99 @@ import { detectBottleneck } from "@/agent/analyzer/bottleneck-analyzer";
 
 import { generateDeveloperRecommendation } from "@/agent/analyzer/developer-recommendation-analyzer";
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Security scanner — detects hardcoded secrets in source code
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type SecurityFinding = {
+  line: number;
+  code: string;
+  type: "hardcoded-secret" | "hardcoded-key" | "hardcoded-token";
+  pattern: string;
+  severity: "critical";
+  description: string;
+};
+
+const SECRET_PATTERNS: { regex: RegExp; type: SecurityFinding["type"]; label: string }[] = [
+  {
+    // Matches our demo keys: stripe_secret_DEMO_...
+    regex: /\b(stripe_secret_[A-Za-z0-9_]{10,})/g,
+    type: "hardcoded-key",
+    label: "Stripe secret key (hardcoded)",
+  },
+  {
+    // Matches our demo keys: stripe_pub_DEMO_...
+    regex: /\b(stripe_pub_[A-Za-z0-9_]{10,})/g,
+    type: "hardcoded-key",
+    label: "Stripe publishable key (hardcoded)",
+  },
+  {
+    // Matches our demo webhook secret
+    regex: /\b(webhook_secret_[A-Za-z0-9_]{10,})/g,
+    type: "hardcoded-secret",
+    label: "Webhook secret (hardcoded)",
+  },
+  {
+    // Matches our demo billing key
+    regex: /\b(billing_api_key_[A-Za-z0-9_]{10,})/g,
+    type: "hardcoded-key",
+    label: "Internal billing API key (hardcoded)",
+  },
+  {
+    regex: /(?:const|let|var)\s+\w*(?:API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|ACCESS_KEY)\w*\s*=\s*["'`][A-Za-z0-9_\-]{16,}["'`]/gi,
+    type: "hardcoded-secret",
+    label: "Hardcoded API key or secret",
+  },
+  {
+    regex: /(?:const|let|var)\s+\w*(?:KEY|SECRET|TOKEN)\w*\s*=\s*["'`][A-Za-z0-9_\-]{20,}["'`]/gi,
+    type: "hardcoded-key",
+    label: "Hardcoded credential",
+  },
+];
+
+export function scanSourceForSecrets(source: string): SecurityFinding[] {
+  const lines = source.split("\n");
+  const findings: SecurityFinding[] = [];
+
+  for (const pattern of SECRET_PATTERNS) {
+    // Reset regex state
+    pattern.regex.lastIndex = 0;
+
+    let match: RegExpExecArray | null;
+
+    while ((match = pattern.regex.exec(source)) !== null) {
+      // Find which line this match is on
+      const linesBefore = source.slice(0, match.index).split("\n");
+      const lineNumber = linesBefore.length;
+      const lineContent = lines[lineNumber - 1] ?? "";
+
+      // Skip comment lines
+      if (lineContent.trim().startsWith("//") || lineContent.trim().startsWith("*")) {
+        continue;
+      }
+
+      // Avoid duplicate findings on the same line
+      const alreadyFound = findings.some((f) => f.line === lineNumber);
+      if (alreadyFound) continue;
+
+      findings.push({
+        line: lineNumber,
+        code: lineContent.trim().slice(0, 120),
+        type: pattern.type,
+        pattern: pattern.label,
+        severity: "critical",
+        description:
+          `${pattern.label} detected at line ${lineNumber}. ` +
+          `Hardcoded credentials are readable by anyone with source code access, ` +
+          `show up in git history, and cannot be rotated without a code deploy. ` +
+          `Move this value to an environment variable immediately.`,
+      });
+    }
+  }
+
+  return findings;
+}
+
 function analyzeRootCause(
   duration: number,
   bottleneck: {
@@ -107,29 +200,37 @@ function mapBottleneckToSource(
 ) {
   const normalizedName = bottleneckName.toLowerCase();
 
-  const matches = operations.filter((operation) => {
-    const operationName = operation.name.toLowerCase();
+  // 1. Exact match first.
+  let matches = operations.filter(
+    (op) => op.name.toLowerCase() === normalizedName,
+  );
 
-    if (normalizedName.includes("patch") && normalizedName.includes("commit")) {
+  // 2. Substring match — covers cases like bottleneck "demo-simulated-delay"
+  //    matching a source operation also named "demo-simulated-delay".
+  if (matches.length === 0) {
+    matches = operations.filter((op) => {
+      const opName = op.name.toLowerCase();
       return (
-        operationName.includes("patch") || operationName.includes("commit")
+        normalizedName.includes(opName) || opName.includes(normalizedName)
       );
-    }
+    });
+  }
 
-    if (normalizedName.includes("fetch")) {
-      return operationName.includes("fetch");
-    }
+  // 3. Well-known semantic aliases.
+  if (matches.length === 0) {
+    matches = operations.filter((op) => {
+      const opName = op.name.toLowerCase();
 
-    if (normalizedName.includes("request.json")) {
-      return operationName.includes("request.json");
-    }
+      if (normalizedName.includes("patch") && normalizedName.includes("commit")) {
+        return opName.includes("patch") || opName.includes("commit");
+      }
+      if (normalizedName.includes("fetch")) return opName.includes("fetch");
+      if (normalizedName.includes("request.json")) return opName.includes("request.json");
+      if (normalizedName.includes("formdata")) return opName.includes("formdata");
 
-    if (normalizedName.includes("formdata")) {
-      return operationName.includes("formdata");
-    }
-
-    return operationName === normalizedName;
-  });
+      return false;
+    });
+  }
 
   if (matches.length === 0) {
     return null;
@@ -137,7 +238,7 @@ function mapBottleneckToSource(
 
   return {
     operation: bottleneckName,
-    lines: matches.map((operation) => operation.line),
+    lines: matches.map((op) => op.line),
     matches,
   };
 }
@@ -166,23 +267,36 @@ export async function analyzeApiSource(apiPath: string) {
 
     const analysis = analyzeSource(source, relativePath);
 
+    // Security scan — always runs regardless of runtime data
+    const securityFindings = scanSourceForSecrets(source);
+
     const logs = await getRequestLogs();
 
+    // Match logs for this path — also accept logs without operations so we
+    // can at least get runtime duration even if no timing breakdown exists.
     const matchingLogs = logs
-      .filter(
-        (log) =>
-          log.path === apiPath && log.operations && log.operations.length > 0,
-      )
+      .filter((log) => {
+        const normalizedLog = log.path === apiPath;
+        // also accept path with trailing slash stripped
+        const normalizedAlt =
+          log.path === apiPath.replace(/\/$/, "") ||
+          log.path.replace(/\/$/, "") === apiPath.replace(/\/$/, "");
+        return normalizedLog || normalizedAlt;
+      })
       .sort((a, b) => b.timestamp - a.timestamp);
 
-    const latestLog = matchingLogs[0];
+    // Prefer a log that has operation timings; fall back to any log.
+    const latestLogWithOps = matchingLogs.find(
+      (log) => log.operations && log.operations.length > 0,
+    );
+    const latestLog = latestLogWithOps ?? matchingLogs[0] ?? null;
 
     let bottleneck = null;
 
-    if (latestLog) {
+    if (latestLogWithOps) {
       bottleneck = detectBottleneck(
-        latestLog.duration,
-        latestLog.operations ?? [],
+        latestLogWithOps.duration,
+        latestLogWithOps.operations ?? [],
       );
     }
 
@@ -218,6 +332,22 @@ export async function analyzeApiSource(apiPath: string) {
           3,
         );
       }
+    }
+
+    // Fallback: if bottleneck mapping produced no source location, still
+    // provide the full source file as context so the AI has code to analyse.
+    if (!sourceContext && source.trim().length > 0) {
+      const sourceLines = source.split("\n");
+      const MAX_FALLBACK_LINES = 80;
+      const endLine = Math.min(sourceLines.length, MAX_FALLBACK_LINES);
+      sourceContext = {
+        startLine: 1,
+        endLine,
+        code: sourceLines
+          .slice(0, endLine)
+          .map((line, i) => `${i + 1}: ${line}`)
+          .join("\n"),
+      };
     }
 
     let rootCause = null;
@@ -302,6 +432,7 @@ export async function analyzeApiSource(apiPath: string) {
       sourceContext,
       rootCause,
       developerRecommendation,
+      securityFindings,
     };
   }
 

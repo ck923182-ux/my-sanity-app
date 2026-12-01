@@ -54,19 +54,22 @@ export const GET = withApiMonitoring(async (_request: Request) => {
 
     const logs = await getRequestLogs();
     // Group requests by their resolved Next.js route and HTTP method.
+    // Exclude /api/agent/* — those are internal monitoring routes, not user APIs.
     const apiRoutes = Array.from(
       new Map(
-        logs.map((log) => {
-          const path = resolveApiRoute(log.path) ?? log.path;
+        logs
+          .filter((log) => !log.path.startsWith("/api/agent"))
+          .map((log) => {
+            const path = resolveApiRoute(log.path) ?? log.path;
 
-          return [
-            `${log.method}:${path}`,
-            {
-              path,
-              method: log.method,
-            },
-          ] as const;
-        }),
+            return [
+              `${log.method}:${path}`,
+              {
+                path,
+                method: log.method,
+              },
+            ] as const;
+          }),
       ).values(),
     );
 

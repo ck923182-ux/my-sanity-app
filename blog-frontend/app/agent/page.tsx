@@ -35,6 +35,9 @@ interface RequestLog {
 
 interface LogsResponse {
   total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
   logs: RequestLog[];
 }
 
@@ -156,25 +159,32 @@ export default function AgentDashboard() {
     try {
       setDashboardError("");
 
-      const [statsResponse, logsResponse, issuesResponse] = await Promise.all([
+      // Fetch stats and issues in parallel — logs are not shown on the
+      // dashboard overview so we skip that heavy call here.
+      const [statsResponse, issuesResponse] = await Promise.all([
         fetch("/api/agent/stats", { cache: "no-store" }),
-        fetch("/api/agent/logs", { cache: "no-store" }),
         fetch("/api/agent/issues", { cache: "no-store" }),
       ]);
 
-      if (!statsResponse.ok || !logsResponse.ok) {
+      if (!statsResponse.ok) {
         throw new Error(
-          `Failed to load agent data (stats: ${statsResponse.status}, logs: ${logsResponse.status}).`,
+          `Failed to load agent data (stats: ${statsResponse.status}).`,
         );
       }
 
-      const [statsData, logsData] = await Promise.all([
-        statsResponse.json() as Promise<StatsResponse>,
-        logsResponse.json() as Promise<LogsResponse>,
-      ]);
+      const statsData = await statsResponse.json() as StatsResponse;
+
+      // Derive a lightweight total from stats so the counter still works.
+      const syntheticLogs: LogsResponse = {
+        total: statsData.stats.reduce((sum, s) => sum + s.totalCalls, 0),
+        page: 1,
+        limit: 10,
+        totalPages: 1,
+        logs: [],
+      };
 
       setStats(statsData);
-      setLogs(logsData);
+      setLogs(syntheticLogs);
       setLastUpdated(new Date());
 
       // Issue history is optional. Clear stale data if its request fails.
@@ -209,7 +219,7 @@ export default function AgentDashboard() {
 
     const interval = setInterval(() => {
       void loadDashboard();
-    }, 5000);
+    }, 10000);
 
     return () => clearInterval(interval);
   }, [loadDashboard]);
@@ -726,13 +736,23 @@ export default function AgentDashboard() {
 
           {investigation?.sourceAnalysis && (
             <div className="space-y-5">
+              {/* File path — always show when available */}
+              {investigation.sourceAnalysis.filePath && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Source File</p>
+                  <p className="mt-1 font-mono text-sm text-slate-800">
+                    {investigation.sourceAnalysis.filePath}
+                  </p>
+                </div>
+              )}
+
               <div className="grid gap-4 sm:grid-cols-3">
                 <InvestigationMetric
                   label="Runtime"
                   value={
                     investigation.sourceAnalysis.runtime
                       ? `${investigation.sourceAnalysis.runtime.duration} ms`
-                      : "-"
+                      : "No runtime data yet — call the API first"
                   }
                 />
 
@@ -741,7 +761,7 @@ export default function AgentDashboard() {
                   value={
                     investigation.sourceAnalysis.bottleneck
                       ? investigation.sourceAnalysis.bottleneck.name
-                      : "-"
+                      : "No bottleneck detected"
                   }
                 />
 
@@ -750,16 +770,21 @@ export default function AgentDashboard() {
                   value={
                     investigation.sourceAnalysis.bottleneck
                       ? `${investigation.sourceAnalysis.bottleneck.percentage}%`
-                      : "-"
+                      : "—"
                   }
                 />
               </div>
 
-              {investigation.sourceAnalysis.rootCause && (
+              {investigation.sourceAnalysis.rootCause ? (
                 <InvestigationPanel
                   title="Root Cause"
                   content={investigation.sourceAnalysis.rootCause.explanation}
                 />
+              ) : (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500">
+                  Root cause analysis requires at least one API call with operation timings.
+                  Try the <code className="rounded bg-slate-200 px-1 text-xs">/api/demo/monitor?scenario=slow</code> endpoint a few times then re-investigate.
+                </div>
               )}
 
               {investigation.sourceAnalysis.developerRecommendation && (
@@ -797,7 +822,7 @@ export default function AgentDashboard() {
                     </h4>
                     <p className="mt-1 text-xs text-slate-500">
                       Lines{" "}
-                      {investigation.sourceAnalysis.sourceContext.startLine}-
+                      {investigation.sourceAnalysis.sourceContext.startLine}–
                       {investigation.sourceAnalysis.sourceContext.endLine}
                     </p>
                   </div>

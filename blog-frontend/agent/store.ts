@@ -20,6 +20,11 @@ type StoredLog = {
   duplicate_of: string | null;
   duplicate_count: number;
   operations_json: string;
+  ip: string | null;
+  country: string | null;
+  platform: string | null;
+  device: string | null;
+  browser: string | null;
 };
 
 export type DuplicateReservation = {
@@ -42,6 +47,11 @@ function toStoredLog(log: ApiRequestLog) {
     duplicate_of: log.duplicateOf ?? null,
     duplicate_count: log.duplicateCount,
     operations_json: JSON.stringify(log.operations ?? []),
+    ip: log.ip ?? null,
+    country: log.country ?? null,
+    platform: log.platform ?? null,
+    device: log.device ?? null,
+    browser: log.browser ?? null,
   };
 }
 
@@ -59,6 +69,11 @@ function fromStoredLog(row: StoredLog): ApiRequestLog {
     duplicateOf: row.duplicate_of ?? undefined,
     duplicateCount: row.duplicate_count,
     operations: JSON.parse(row.operations_json),
+    ip: row.ip ?? undefined,
+    country: row.country ?? undefined,
+    platform: row.platform ?? undefined,
+    device: row.device ?? undefined,
+    browser: row.browser ?? undefined,
   };
 }
 
@@ -168,10 +183,16 @@ export async function addRequestLog(
          is_duplicate,
          duplicate_of,
          duplicate_count,
-         operations_json
+         operations_json,
+         ip,
+         country,
+         platform,
+         device,
+         browser
        ) VALUES (
          $1, $2, $3, $4, $5, $6,
-         $7, $8, $9, $10, $11, $12
+         $7, $8, $9, $10, $11, $12,
+         $13, $14, $15, $16, $17
        )
        ON CONFLICT (id) DO UPDATE SET
          method = EXCLUDED.method,
@@ -184,7 +205,12 @@ export async function addRequestLog(
          is_duplicate = EXCLUDED.is_duplicate,
          duplicate_of = EXCLUDED.duplicate_of,
          duplicate_count = EXCLUDED.duplicate_count,
-         operations_json = EXCLUDED.operations_json`,
+         operations_json = EXCLUDED.operations_json,
+         ip = EXCLUDED.ip,
+         country = EXCLUDED.country,
+         platform = EXCLUDED.platform,
+         device = EXCLUDED.device,
+         browser = EXCLUDED.browser`,
       [
         stored.id,
         stored.method,
@@ -198,6 +224,11 @@ export async function addRequestLog(
         stored.duplicate_of,
         stored.duplicate_count,
         stored.operations_json,
+        stored.ip,
+        stored.country,
+        stored.platform,
+        stored.device,
+        stored.browser,
       ],
     );
 
@@ -250,6 +281,35 @@ export async function getRequestLogs(): Promise<ApiRequestLog[]> {
     );
 
     return result.rows.map(fromStoredLog);
+  } finally {
+    client.release();
+  }
+}
+
+export async function getRequestLogsPaginated(
+  limit: number,
+  offset: number,
+): Promise<{ logs: ApiRequestLog[]; total: number }> {
+  const client = await postgres.connect();
+
+  try {
+    const [logsResult, countResult] = await Promise.all([
+      client.query<StoredLog>(
+        `SELECT *
+         FROM api_request_logs
+         ORDER BY timestamp DESC
+         LIMIT $1 OFFSET $2`,
+        [limit, offset],
+      ),
+      client.query<{ total: string }>(
+        `SELECT COUNT(*) AS total FROM api_request_logs`,
+      ),
+    ]);
+
+    return {
+      logs: logsResult.rows.map(fromStoredLog),
+      total: Number(countResult.rows[0]?.total ?? 0),
+    };
   } finally {
     client.release();
   }
