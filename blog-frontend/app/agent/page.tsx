@@ -433,27 +433,6 @@ export default function AgentDashboard() {
         </p>
       </div>
 
-      {/* Getting started — only when no data */}
-      {totalCalls === 0 && !loading && (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6">
-          <p className="text-base font-semibold text-slate-800">🚀 No API traffic recorded yet</p>
-          <p className="mt-1 text-sm text-slate-500">Hit any of these URLs while logged in to generate your first monitoring data:</p>
-          <div className="mt-4 space-y-2">
-            {[
-              "/api/demo/monitor?scenario=success",
-              "/api/demo/posts?scenario=slow",
-              "/api/demo/payments?scenario=normal",
-              "/api/demo/search?scenario=failure",
-            ].map((url) => (
-              <code key={url} className="block rounded-lg bg-slate-50 px-4 py-2 text-xs text-slate-700 border border-slate-200">
-                GET {url}
-              </code>
-            ))}
-          </div>
-          <p className="mt-4 text-xs text-slate-400">Then refresh this dashboard to see the data appear.</p>
-        </div>
-      )}
-
       {/* Overview statistics */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
