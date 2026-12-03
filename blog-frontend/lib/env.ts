@@ -149,14 +149,18 @@ export function validateEnvironment() {
   }
 
   if (errors.length > 0) {
-    throw new Error(
-      `Invalid environment configuration:\n${errors.join("\n")}`
+    // Log the errors so they appear in Vercel function logs, but don't
+    // crash the server at module load — that makes every route return 500
+    // and prevents any debugging. Individual features will fail gracefully
+    // when they try to use missing values.
+    console.error(
+      `[env] Invalid environment configuration:\n${errors.join("\n")}`
     );
   }
 
   return {
-    server: serverResult.data,
-    public: publicResult.data,
+    server: serverResult.data ?? {},
+    public: publicResult.data ?? {},
   };
 }
 

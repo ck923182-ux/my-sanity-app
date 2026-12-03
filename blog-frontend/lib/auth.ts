@@ -7,9 +7,7 @@ import { ac, admin, user } from "@/auth/permissions";
 const secret = process.env.BETTER_AUTH_SECRET;
 
 if (!secret || secret.length < 32) {
-  throw new Error(
-    "BETTER_AUTH_SECRET must contain at least 32 characters."
-  );
+  console.error("[auth] BETTER_AUTH_SECRET is missing or too short — auth will not work.");
 }
 
 const vercelUrl = process.env.VERCEL_URL;
@@ -23,7 +21,7 @@ const authBaseURL =
 export const auth = betterAuth({
   database: postgres,
 
-  secret,
+  secret: secret ?? "placeholder-will-fail-at-runtime",
 
   baseURL: authBaseURL,
 

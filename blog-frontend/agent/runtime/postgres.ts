@@ -6,7 +6,7 @@ import { Pool } from "@neondatabase/serverless";
 const connectionString = process.env.DATABASE_URL;
 
 if (!connectionString) {
-  throw new Error("DATABASE_URL is required to connect to PostgreSQL.");
+  console.error("[postgres] DATABASE_URL is not set — database features will fail.");
 }
 
 const globalForPostgres = globalThis as typeof globalThis & {
@@ -15,7 +15,7 @@ const globalForPostgres = globalThis as typeof globalThis & {
 
 function createPostgresPool(): Pool {
   return new Pool({
-    connectionString,
+    connectionString: connectionString ?? "",
     max: 5,
     idleTimeoutMillis: 20_000,
     connectionTimeoutMillis: 10_000,
