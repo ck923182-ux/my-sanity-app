@@ -1,6 +1,6 @@
 
 import { AgentHeader } from "@/app/components/agent/AgentHeader";
-import { AgentSidebar } from "@/app/components/agent/AgentSidebar";
+import { AgentSidebar, AgentMobileNav } from "@/app/components/agent/AgentSidebar";
 import { requireAdmin } from "@/auth/guards";
 
 export default async function AgentLayout({
@@ -8,7 +8,6 @@ export default async function AgentLayout({
 }: {
   children: React.ReactNode;
 }) {
-  // Verify the administrator's session before rendering.
   await requireAdmin();
 
   return (
@@ -17,9 +16,10 @@ export default async function AgentLayout({
         <AgentSidebar />
 
         <div className="flex min-w-0 flex-1 flex-col">
+          <AgentMobileNav />
           <AgentHeader />
 
-          <main className="flex-1 p-6 lg:p-8">{children}</main>
+          <main className="flex-1 p-4 lg:p-8">{children}</main>
         </div>
       </div>
     </div>

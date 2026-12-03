@@ -410,7 +410,6 @@ export default function AgentDashboard() {
           className="flex flex-col gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
         >
           <p className="text-sm text-red-700">{dashboardError}</p>
-
           <button
             type="button"
             onClick={() => void loadDashboard()}
@@ -422,72 +421,109 @@ export default function AgentDashboard() {
       )}
 
       {/* Page heading */}
-      <div>
-        <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-          Overview
-        </h2>
-
-        <p className="mt-1 text-sm text-slate-500">
-          Monitor API performance, errors, duplicate requests and AI
-          diagnostics.
-        </p>
-
-        <p className="mt-2 text-xs text-slate-500" role="status">
-          {refreshing
-            ? "Refreshing dashboard..."
-            : lastUpdated
-              ? `Last updated: ${lastUpdated.toLocaleTimeString()}`
-              : "Waiting for dashboard data..."}
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 className="text-2xl font-semibold tracking-tight text-slate-900">Overview</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Monitor API performance, errors, duplicate requests and AI diagnostics.
+          </p>
+        </div>
+        <p className="text-xs text-slate-400" role="status">
+          {refreshing ? "Refreshing…" : lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : "Loading…"}
         </p>
       </div>
+
+      {/* Getting started — only when no data */}
+      {totalCalls === 0 && !loading && (
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6">
+          <p className="text-base font-semibold text-slate-800">🚀 No API traffic recorded yet</p>
+          <p className="mt-1 text-sm text-slate-500">Hit any of these URLs while logged in to generate your first monitoring data:</p>
+          <div className="mt-4 space-y-2">
+            {[
+              "/api/demo/monitor?scenario=success",
+              "/api/demo/posts?scenario=slow",
+              "/api/demo/payments?scenario=normal",
+              "/api/demo/search?scenario=failure",
+            ].map((url) => (
+              <code key={url} className="block rounded-lg bg-slate-50 px-4 py-2 text-xs text-slate-700 border border-slate-200">
+                GET {url}
+              </code>
+            ))}
+          </div>
+          <p className="mt-4 text-xs text-slate-400">Then refresh this dashboard to see the data appear.</p>
+        </div>
+      )}
 
       {/* Overview statistics */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Total API Calls"
           value={totalCalls}
-          description={`${apiStats.length} APIs currently monitored`}
+          description={`${apiStats.length} API${apiStats.length !== 1 ? "s" : ""} monitored`}
           icon="↗"
         />
 
         <StatCard
           label="Successful Calls"
           value={successCalls}
-          description="Requests completed successfully"
+          description={
+            totalCalls > 0
+              ? `${Math.round((successCalls / totalCalls) * 100)}% uptime across all endpoints`
+              : "No requests yet"
+          }
           icon="✓"
         />
 
         <StatCard
           label="Errors"
           value={errorCalls}
-          description="Failed API requests"
+          description={
+            apiStats.filter((a) => a.health === "critical").length > 0
+              ? `${apiStats.filter((a) => a.health === "critical").length} critical endpoint${apiStats.filter((a) => a.health === "critical").length > 1 ? "s" : ""} right now`
+              : "No critical endpoints"
+          }
           icon="!"
         />
 
         <StatCard
-          label="Average Response"
+          label="Avg Response"
           value={`${averageDuration} ms`}
-          description="Request-weighted average across monitored APIs"
+          description={
+            averageDuration >= 2000
+              ? "⚠ Above 2000 ms threshold"
+              : averageDuration >= 1000
+                ? "⚠ Above 1000 ms threshold"
+                : "Within acceptable range"
+          }
           icon="◷"
         />
       </div>
 
       {/* Issue History Summary */}
       <section>
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="font-semibold text-slate-900">Issue History</h3>
-            <p className="mt-1 text-xs text-slate-500">
-              Live issue tracking and recurrence
-            </p>
+            <p className="mt-0.5 text-xs text-slate-500">Live issue tracking and recurrence</p>
           </div>
-
-          <a
-            href="/agent/issues"
-            className="text-sm font-medium text-slate-700 hover:text-slate-950"
-          >
-            View all issues →
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* severity pills */}
+            {(() => {
+              const high   = issues?.issues.filter((i) => i.priority === "high"   && i.status !== "resolved").length ?? 0;
+              const medium = issues?.issues.filter((i) => i.priority === "medium" && i.status !== "resolved").length ?? 0;
+              const low    = issues?.issues.filter((i) => i.priority === "low"    && i.status !== "resolved").length ?? 0;
+              return (
+                <>
+                  {high   > 0 && <span className="rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-700">{high} High</span>}
+                  {medium > 0 && <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700">{medium} Medium</span>}
+                  {low    > 0 && <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700">{low} Low</span>}
+                </>
+              );
+            })()}
+            <a href="/agent/issues" className="text-sm font-medium text-slate-700 hover:text-slate-950">
+              View all →
+            </a>
+          </div>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">

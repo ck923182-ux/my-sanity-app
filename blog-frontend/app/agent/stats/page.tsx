@@ -287,6 +287,22 @@ export default function ApiHealthPage() {
         />
       </div>
 
+      {/* Severity summary banner */}
+      {(() => {
+        const critical = stats.flatMap((a) => a.issues ?? []).filter((i) => i.severity === "high").length;
+        const medium   = stats.flatMap((a) => a.issues ?? []).filter((i) => i.severity === "medium").length;
+        const low      = stats.flatMap((a) => a.issues ?? []).filter((i) => i.severity === "low").length;
+        if (critical + medium + low === 0) return null;
+        return (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 shadow-sm">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide mr-1">Active Issues</span>
+            {critical > 0 && <span className="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700">{critical} High</span>}
+            {medium  > 0 && <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-700">{medium} Medium</span>}
+            {low     > 0 && <span className="rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700">{low} Low</span>}
+          </div>
+        );
+      })()}
+
       {/* API Table */}
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="border-b border-slate-200 px-6 py-5">
@@ -314,6 +330,7 @@ export default function ApiHealthPage() {
                 <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                   <th scope="col" className="px-6 py-4">API</th>
                   <th scope="col" className="px-6 py-4">Health</th>
+                  <th scope="col" className="px-6 py-4">Uptime</th>
                   <th scope="col" className="px-6 py-4">Calls</th>
                   <th scope="col" className="px-6 py-4">Success</th>
                   <th scope="col" className="px-6 py-4">All Errors</th>
@@ -349,6 +366,15 @@ export default function ApiHealthPage() {
                         <HealthBadge health={api.health} />
                       </td>
 
+                      {/* Uptime % */}
+                      <td className="px-6 py-5 tabular-nums">
+                        {(() => {
+                          const pct = api.totalCalls > 0 ? Math.round((api.successCalls / api.totalCalls) * 100) : 0;
+                          const cls = pct >= 99 ? "text-emerald-600" : pct >= 95 ? "text-amber-600" : "text-red-600";
+                          return <span className={`font-semibold ${cls}`}>{pct}%</span>;
+                        })()}
+                      </td>
+
                       <td className="px-6 py-5 font-medium tabular-nums">
                         {api.totalCalls}
                       </td>
@@ -370,7 +396,17 @@ export default function ApiHealthPage() {
                       </td>
 
                       <td className="px-6 py-5 tabular-nums">
-                        {api.averageDuration} ms
+                        <div>
+                          <span className={api.averageDuration >= 2000 ? "font-semibold text-red-600" : api.averageDuration >= 500 ? "font-semibold text-amber-600" : "text-slate-700"}>
+                            {api.averageDuration} ms
+                          </span>
+                          <div className="mt-1.5 h-1 w-20 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className={`h-full rounded-full transition-all ${api.averageDuration >= 2000 ? "bg-red-500" : api.averageDuration >= 500 ? "bg-amber-400" : "bg-emerald-500"}`}
+                              style={{ width: `${Math.min(100, Math.round((api.averageDuration / 3000) * 100))}%` }}
+                            />
+                          </div>
+                        </div>
                       </td>
 
                       <td className="px-6 py-5 tabular-nums">
