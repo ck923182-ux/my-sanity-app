@@ -86,18 +86,21 @@ const matchingLogs = allLogs
 
   const latestMatchingLog = matchingLogs[0];
 
-  // Preserve the existing authentication-failure safeguard.
-  if (
-    latestMatchingLog &&
-    (latestMatchingLog.status === 401 || latestMatchingLog.status === 403)
-  ) {
+  // Skip only if the last 3 requests were ALL auth failures —
+  // a single 401 mixed with 500s should still be investigated.
+  const recentAuthFailures = matchingLogs
+    .slice(0, 3)
+    .filter((log) => log.status === 401 || log.status === 403);
+
+  if (recentAuthFailures.length >= 3) {
     console.log("AUTOMATIC INVESTIGATION SKIPPED:", {
       apiPath: normalizedPath,
-      reason: "Latest request failed authentication.",
+      reason: "Recent requests all failed authentication.",
     });
-
     return;
   }
+
+  void latestMatchingLog; // used above for auth check
 
   const health = await analyzeRecentApiHealth(normalizedPath);
 

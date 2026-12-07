@@ -97,7 +97,21 @@ export function resolveApiRoute(
     segments.shift()
   }
 
+  // Check cache first
+  const cacheKey = cleanPath
+  if (_resolvedCache.has(cacheKey)) {
+    return _resolvedCache.get(cacheKey) ?? null
+  }
+
   const routeFiles = getRouteFiles(API_ROOT)
+
+  // If no route files found (e.g. Vercel serverless where source .ts files
+  // don't exist at runtime), return the path as-is so comparisons still work.
+  if (routeFiles.length === 0) {
+    const passthrough = "/" + cleanPath
+    _resolvedCache.set(cacheKey, passthrough)
+    return passthrough
+  }
 
   const matches = routeFiles
     .map((filePath) => {
@@ -133,6 +147,8 @@ export function resolveApiRoute(
   const match = matches[0]
 
   if (!match) {
+    // No match found — cache null so we don't re-scan
+    _resolvedCache.set(cacheKey, null)
     return null
   }
 
@@ -140,5 +156,7 @@ export function resolveApiRoute(
     (segment) => segment
   )
 
-  return "/api/" + normalizedSegments.join("/")
+  const resolved = "/api/" + normalizedSegments.join("/")
+  _resolvedCache.set(cacheKey, resolved)
+  return resolved
 }
