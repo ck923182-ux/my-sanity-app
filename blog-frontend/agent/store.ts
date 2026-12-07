@@ -25,6 +25,8 @@ type StoredLog = {
   platform: string | null;
   device: string | null;
   browser: string | null;
+  error_type: string | null;
+  error_message: string | null;
 };
 
 export type DuplicateReservation = {
@@ -52,6 +54,8 @@ function toStoredLog(log: ApiRequestLog) {
     platform: log.platform ?? null,
     device: log.device ?? null,
     browser: log.browser ?? null,
+    error_type: log.errorType ?? null,
+    error_message: log.errorMessage ?? null,
   };
 }
 
@@ -74,6 +78,8 @@ function fromStoredLog(row: StoredLog): ApiRequestLog {
     platform: row.platform ?? undefined,
     device: row.device ?? undefined,
     browser: row.browser ?? undefined,
+    errorType: row.error_type ?? undefined,
+    errorMessage: row.error_message ?? undefined,
   };
 }
 
@@ -172,27 +178,16 @@ export async function addRequestLog(
 
     await client.query(
       `INSERT INTO api_request_logs (
-         id,
-         method,
-         path,
-         status,
-         duration,
-         timestamp,
-         user_agent,
-         request_fingerprint,
-         is_duplicate,
-         duplicate_of,
-         duplicate_count,
-         operations_json,
-         ip,
-         country,
-         platform,
-         device,
-         browser
+         id, method, path, status, duration, timestamp,
+         user_agent, request_fingerprint, is_duplicate,
+         duplicate_of, duplicate_count, operations_json,
+         ip, country, platform, device, browser,
+         error_type, error_message
        ) VALUES (
          $1, $2, $3, $4, $5, $6,
          $7, $8, $9, $10, $11, $12,
-         $13, $14, $15, $16, $17
+         $13, $14, $15, $16, $17,
+         $18, $19
        )
        ON CONFLICT (id) DO UPDATE SET
          method = EXCLUDED.method,
@@ -210,25 +205,16 @@ export async function addRequestLog(
          country = EXCLUDED.country,
          platform = EXCLUDED.platform,
          device = EXCLUDED.device,
-         browser = EXCLUDED.browser`,
+         browser = EXCLUDED.browser,
+         error_type = EXCLUDED.error_type,
+         error_message = EXCLUDED.error_message`,
       [
-        stored.id,
-        stored.method,
-        stored.path,
-        stored.status,
-        stored.duration,
-        stored.timestamp,
-        stored.user_agent,
-        stored.request_fingerprint,
-        stored.is_duplicate,
-        stored.duplicate_of,
-        stored.duplicate_count,
-        stored.operations_json,
-        stored.ip,
-        stored.country,
-        stored.platform,
-        stored.device,
-        stored.browser,
+        stored.id, stored.method, stored.path, stored.status,
+        stored.duration, stored.timestamp, stored.user_agent,
+        stored.request_fingerprint, stored.is_duplicate,
+        stored.duplicate_of, stored.duplicate_count, stored.operations_json,
+        stored.ip, stored.country, stored.platform, stored.device, stored.browser,
+        stored.error_type, stored.error_message,
       ],
     );
 

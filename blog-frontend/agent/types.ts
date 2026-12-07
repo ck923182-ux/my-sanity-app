@@ -21,9 +21,13 @@ export type ApiRequestLog = {
   // Caller identity
   ip?: string
   country?: string
-  platform?: string   // e.g. "Windows", "macOS", "Linux", "iOS", "Android"
-  device?: string     // e.g. "Desktop", "Mobile", "Tablet"
-  browser?: string    // e.g. "Chrome", "Safari", "Firefox"
+  platform?: string
+  device?: string
+  browser?: string
+
+  // Server error details — only set when the handler threw
+  errorType?: string    // e.g. "RangeError", "TypeError", "Error"
+  errorMessage?: string // safe truncated message
 }
 
 export type ApiStats = {

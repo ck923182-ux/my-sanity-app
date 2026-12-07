@@ -17,6 +17,8 @@ type RequestLog = {
   platform?: string;
   device?: string;
   browser?: string;
+  errorType?: string;
+  errorMessage?: string;
 };
 
 type LogsResponse = {
@@ -253,6 +255,36 @@ export default function RequestLogsPage() {
         </div>
       )}
 
+      {/* ── server crash banner ─────────────────────────────────────────── */}
+      {(() => {
+        const crashes = logs.filter((l) => l.errorType);
+        if (crashes.length === 0) return null;
+        return (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-5 py-4">
+            <div className="flex items-center gap-2">
+              <span className="text-lg">🔴</span>
+              <p className="font-semibold text-red-800">
+                {crashes.length} server crash{crashes.length > 1 ? "es" : ""} detected on this page
+              </p>
+            </div>
+            <div className="mt-3 space-y-2">
+              {crashes.map((l) => (
+                <div key={l.id} className="rounded-lg border border-red-200 bg-white px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <code className="text-xs font-semibold text-slate-700">{l.path}</code>
+                    <span className="rounded bg-red-100 px-2 py-0.5 text-xs font-bold text-red-700">{l.errorType}</span>
+                    <span className="text-xs text-slate-400">{formatTime(l.timestamp)}</span>
+                  </div>
+                  {l.errorMessage && (
+                    <p className="mt-1 text-sm text-red-700">{l.errorMessage}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       {/* ── table ──────────────────────────────────────────────────────── */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
@@ -291,6 +323,7 @@ export default function RequestLogsPage() {
                   <th className="px-6 py-3">Platform / Device</th>
                   <th className="px-6 py-3">Browser</th>
                   <th className="px-6 py-3">Country</th>
+                  <th className="px-6 py-3">Server Error</th>
                   <th className="px-6 py-3">Time</th>
                 </tr>
               </thead>
@@ -298,7 +331,7 @@ export default function RequestLogsPage() {
                 {logs.map((log, i) => (
                   <tr
                     key={log.id || i}
-                    className="border-b border-slate-100 last:border-0 hover:bg-slate-50"
+                    className={`border-b border-slate-100 last:border-0 hover:bg-slate-50 ${log.errorType ? "bg-red-50/40" : ""}`}
                   >
                     <td className="px-6 py-4">
                       <p className="max-w-[260px] truncate font-medium text-slate-900" title={log.path}>
@@ -335,6 +368,22 @@ export default function RequestLogsPage() {
                     </td>
                     <td className="px-6 py-4 text-xs font-semibold text-slate-700">
                       {log.country && log.country !== "unknown" ? log.country : "—"}
+                    </td>
+                    <td className="px-6 py-4 max-w-[200px]">
+                      {log.errorType ? (
+                        <div>
+                          <span className="inline-block rounded bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">
+                            {log.errorType}
+                          </span>
+                          {log.errorMessage && (
+                            <p className="mt-1 text-[11px] leading-4 text-red-600 line-clamp-2" title={log.errorMessage}>
+                              {log.errorMessage}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-slate-300">—</span>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-6 py-4 text-slate-600">
                       {formatTime(log.timestamp)}

@@ -162,6 +162,9 @@ type MonitoringLog = {
   platform?: string;
   device?: string;
   browser?: string;
+  // Server error
+  errorType?: string;
+  errorMessage?: string;
 };
 
 async function processMonitoringLog(
@@ -299,7 +302,11 @@ export async function monitorApi<T extends Response>(
     },
   };
 
-  const createLog = (status: number, duration: number): MonitoringLog => ({
+  const createLog = (
+    status: number,
+    duration: number,
+    caughtError?: unknown,
+  ): MonitoringLog => ({
     id: requestId,
     method: request.method,
     path: getSafeApiPath(request),
@@ -321,6 +328,13 @@ export async function monitorApi<T extends Response>(
     platform: caller.platform,
     device:   caller.device,
     browser:  caller.browser,
+    // Capture error details when the handler threw
+    errorType: caughtError instanceof Error
+      ? caughtError.name.slice(0, 100)
+      : caughtError !== undefined ? "UnknownError" : undefined,
+    errorMessage: caughtError instanceof Error
+      ? caughtError.message.slice(0, 300)
+      : undefined,
   });
 
   let response: T;
@@ -340,7 +354,7 @@ export async function monitorApi<T extends Response>(
     });
 
     await safelyProcessMonitoringLog(
-      () => createLog(500, duration),
+      () => createLog(500, duration, error),
       request.url,
       requestId,
     );

@@ -478,7 +478,25 @@ export default function AgentDashboard() {
         />
       </div>
 
-      {/* Issue History Summary */}
+      {/* ── Server Crashes banner ── */}
+      {apiStats.some((a) => (a as unknown as { serverErrorCalls?: number }).serverErrorCalls) && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-5 py-4">
+          <p className="font-semibold text-red-800">🔴 Server crashes detected — check Request Logs for error details</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {apiStats
+              .filter((a) => a.health === "critical")
+              .map((a) => (
+                <code key={a.path} className="rounded bg-red-100 px-2 py-1 text-xs text-red-700">
+                  {a.method} {a.path}
+                </code>
+              ))}
+          </div>
+          <a href="/agent/logs" className="mt-3 inline-block text-xs font-semibold text-red-700 underline">
+            View crash details in Request Logs →
+          </a>
+        </div>
+      )}
+
       <section>
         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div>
