@@ -42,13 +42,19 @@ export type SourceAnalysisAiInput = {
     severity: string
     description: string
   }[]
+
+  // Server crash details — set when the handler threw an unhandled exception
+  crashError?: {
+    errorType: string
+    errorMessage: string | null
+  } | null
 }
 
 export function buildSourceAnalysisPrompt(
   input: SourceAnalysisAiInput
 ): string {
-  const hasSecurityIssues =
-    input.securityFindings && input.securityFindings.length > 0;
+  const hasSecurityIssues = input.securityFindings && input.securityFindings.length > 0;
+  const hasCrash = input.crashError != null;
 
   return `
 You are an AI software debugging and security assistant.
@@ -56,16 +62,26 @@ You are an AI software debugging and security assistant.
 Analyze the API issue using ONLY the evidence provided below.
 Do not invent information that is not present in the evidence.
 
+${hasCrash ? `🔴 SERVER CRASH DETECTED: This API threw an unhandled exception. Treat this as the HIGHEST priority issue.` : ""}
 ${hasSecurityIssues ? `⚠️  SECURITY ALERT: This API has hardcoded credentials. Treat this as the HIGHEST priority issue.` : ""}
 
 Your job is to:
-1. Explain the likely root cause (performance or security).
+1. Explain the root cause — especially if the server crashed.
 2. Identify the relevant source lines.
 3. Suggest a practical developer fix.
 4. Clearly distinguish evidence from assumptions.
 
 API:
 ${input.apiPath}
+
+${hasCrash ? `
+SERVER CRASH DETAILS:
+- Error Type: ${input.crashError!.errorType}
+- Error Message: ${input.crashError!.errorMessage ?? "No message captured"}
+
+This exception was thrown by the handler and caused an HTTP 500 response.
+Analyze the source code to identify what triggered this error type and how to fix it.
+` : ""}
 
 ${hasSecurityIssues ? `
 CRITICAL SECURITY FINDINGS:
@@ -112,16 +128,16 @@ ${
 Return your analysis using this structure:
 
 ROOT CAUSE:
-Explain the most likely cause. If security credentials are hardcoded, lead with that.
+Explain the most likely cause. If the server crashed, explain what threw the exception and why.
 
 EVIDENCE:
-List the concrete evidence supporting the analysis.
+List the concrete evidence — error type, error message, source lines, runtime data.
 
 SOURCE:
-Identify the relevant source lines and explain their role.
+Identify the relevant source lines and explain their role in the crash or issue.
 
 RECOMMENDATION:
-Give practical next steps. For hardcoded secrets: explain how to rotate the key, move it to env vars, and scan git history.
+Give practical next steps the developer must take to fix this.
 
 ASSUMPTIONS:
 Clearly mention anything that cannot be confirmed from the available evidence.

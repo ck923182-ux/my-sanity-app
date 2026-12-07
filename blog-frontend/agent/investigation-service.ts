@@ -47,13 +47,12 @@ export async function createInvestigation(
 
     bottleneck: sourceAnalysis.bottleneck ?? null,
     rootCause: sourceAnalysis.rootCause ?? null,
-
-    developerRecommendation:
-      sourceAnalysis.developerRecommendation ?? null,
-
+    developerRecommendation: sourceAnalysis.developerRecommendation ?? null,
     sourceContext: sourceAnalysis.sourceContext ?? null,
-
     securityFindings: sourceAnalysis.securityFindings ?? [],
+
+    // Pass crash details so the AI knows what exception was thrown
+    crashError: sourceAnalysis.crashError ?? null,
   });
 
   const investigationId = crypto.randomUUID();

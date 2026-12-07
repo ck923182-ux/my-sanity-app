@@ -427,6 +427,14 @@ export async function analyzeApiSource(apiPath: string) {
           }
         : null,
 
+      // Crash details from the latest log — present when handler threw
+      crashError: latestLog?.errorType
+        ? {
+            errorType:    latestLog.errorType,
+            errorMessage: latestLog.errorMessage ?? null,
+          }
+        : null,
+
       bottleneck,
       sourceLocation,
       sourceContext,
