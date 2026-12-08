@@ -359,6 +359,21 @@ export async function monitorApi<T extends Response>(
       requestId,
     );
 
+    // On a crash we must trigger the investigation synchronously before
+    // re-throwing — on Vercel the fire-and-forget inside processMonitoringLog
+    // gets killed when the function terminates after throw.
+    try {
+      const crashPath = getSafeApiPath(request);
+      if (!crashPath.startsWith("/api/agent")) {
+        const safeUrl = new URL(request.url);
+        safeUrl.search = "";
+        safeUrl.hash = "";
+        await triggerAutomaticInvestigation(crashPath, safeUrl.toString());
+      }
+    } catch {
+      // Investigation trigger must never affect the response.
+    }
+
     // Preserve the original handler error.
     throw error;
   }
