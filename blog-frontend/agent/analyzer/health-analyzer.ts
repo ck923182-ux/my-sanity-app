@@ -162,7 +162,11 @@ export async function analyzeRecentApiHealth(
       if (normalizedLogPath !== normalizedPath) return false;
       if (method && log.method !== method) return false;
 
-      return log.isDuplicate !== true;
+      // Include duplicates when they are server errors — a crash is a crash
+      // regardless of deduplication. Exclude duplicates only for non-errors.
+      if (log.isDuplicate === true && log.status < 500) return false;
+
+      return true;
     })
     .sort((a, b) => b.timestamp - a.timestamp)
     .slice(0, AUTOMATION_WINDOW_SIZE);
