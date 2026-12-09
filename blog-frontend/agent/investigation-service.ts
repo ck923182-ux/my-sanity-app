@@ -16,6 +16,10 @@ import {
   analyzeApiSource,
 } from "@/agent/source-analysis-service";
 
+import { upsertSecurityAlert } from "@/agent/security-store";
+import { addAuditLog } from "@/agent/audit-store";
+import { sendNotification } from "@/agent/notification-service";
+
 export async function createInvestigation(
   apiPath: string,
   _requestUrl: string,
@@ -122,11 +126,45 @@ export async function createInvestigation(
     statusUpdateSucceeded: updatedIssue !== null,
   });
 
-  return {
+  const result = {
     investigationId,
     apiPath,
     taskId: aiTask.taskId,
     sourceAnalysis,
     issueId: updatedIssue?.id ?? issue.id,
   };
+
+  // Fire-and-forget: security alert + audit log + email notification
+  void (async () => {
+    try {
+      const findings = sourceAnalysis.found && "securityFindings" in sourceAnalysis && sourceAnalysis.securityFindings
+        ? sourceAnalysis.securityFindings
+        : [];
+
+      if (findings.length > 0) {
+        await upsertSecurityAlert(apiPath, investigationId, findings);
+        void sendNotification({
+          event: "security_alert",
+          apiPath,
+          title: `Hardcoded credentials detected in ${apiPath}`,
+          detail: `${findings.length} secret(s) found: ${findings.map((f: { pattern: string }) => f.pattern).join(", ")}. Rotate to env vars immediately.`,
+          link: `${process.env.BETTER_AUTH_URL ?? ""}/agent/investigations/${investigationId}`,
+        });
+      }
+
+      await addAuditLog({
+        action: "investigation.start",
+        actorId: "system",
+        actorEmail: "agent@system",
+        targetType: "investigation",
+        targetId: investigationId,
+        detail: `Investigation started for ${apiPath}`,
+        timestamp: Date.now(),
+      });
+    } catch {
+      // Never crash the main flow
+    }
+  })();
+
+  return result;
 }

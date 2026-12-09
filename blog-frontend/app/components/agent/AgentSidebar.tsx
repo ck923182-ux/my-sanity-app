@@ -5,12 +5,16 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 const navigation = [
-  { name: "Overview",        href: "/agent",               icon: "▦" },
-  { name: "API Health",      href: "/agent/stats",         icon: "◉" },
-  { name: "Request Logs",    href: "/agent/logs",          icon: "≡" },
-  { name: "AI Diagnosis",    href: "/agent/health-ai",     icon: "✦" },
-  { name: "Issues",          href: "/agent/issues",        icon: "⚑" },
-  { name: "Investigations",  href: "/agent/investigations", icon: "⌕" },
+  { name: "Overview",          href: "/agent",               icon: "▦" },
+  { name: "API Health",        href: "/agent/stats",         icon: "◉" },
+  { name: "Request Logs",      href: "/agent/logs",          icon: "≡" },
+  { name: "Latency & Traffic", href: "/agent/latency",       icon: "◷" },
+  { name: "Endpoint Explorer", href: "/agent/explorer",      icon: "⊙" },
+  { name: "AI Diagnosis",      href: "/agent/health-ai",     icon: "✦" },
+  { name: "Issues",            href: "/agent/issues",        icon: "⚑" },
+  { name: "Investigations",    href: "/agent/investigations", icon: "⌕" },
+  { name: "Security Center",   href: "/agent/security",      icon: "🔐" },
+  { name: "Audit Logs",        href: "/agent/audit",         icon: "📋" },
 ];
 
 type SystemHealth = "healthy" | "warning" | "critical" | "unknown";

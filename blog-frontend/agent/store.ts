@@ -343,3 +343,216 @@ export async function getRequestLogCount(): Promise<number> {
     client.release();
   }
 }
+
+// ── P50 / P95 / P99 latency percentiles ─────────────────────────────────────
+
+export type LatencyPercentiles = {
+  path: string;
+  method: string;
+  p50: number;
+  p95: number;
+  p99: number;
+  min: number;
+  max: number;
+  avg: number;
+  sampleSize: number;
+};
+
+export async function getLatencyPercentiles(): Promise<LatencyPercentiles[]> {
+  const result = await postgres.query<{
+    path: string;
+    method: string;
+    p50: string;
+    p95: string;
+    p99: string;
+    min: string;
+    max: string;
+    avg: string;
+    sample_size: string;
+  }>(`
+    SELECT
+      path,
+      method,
+      ROUND(PERCENTILE_CONT(0.50) WITHIN GROUP (ORDER BY duration))::int AS p50,
+      ROUND(PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY duration))::int AS p95,
+      ROUND(PERCENTILE_CONT(0.99) WITHIN GROUP (ORDER BY duration))::int AS p99,
+      MIN(duration)::int AS min,
+      MAX(duration)::int AS max,
+      ROUND(AVG(duration))::int AS avg,
+      COUNT(*)::int AS sample_size
+    FROM api_request_logs
+    WHERE path NOT LIKE '/api/agent%'
+    GROUP BY path, method
+    ORDER BY p95 DESC
+  `);
+
+  return result.rows.map((r) => ({
+    path: r.path,
+    method: r.method,
+    p50: Number(r.p50),
+    p95: Number(r.p95),
+    p99: Number(r.p99),
+    min: Number(r.min),
+    max: Number(r.max),
+    avg: Number(r.avg),
+    sampleSize: Number(r.sample_size),
+  }));
+}
+
+// ── Traffic analytics — requests per hour ───────────────────────────────────
+
+export type TrafficBucket = {
+  hour: string;   // ISO string
+  requests: number;
+  errors: number;
+  avgDuration: number;
+};
+
+export async function getHourlyTraffic(hours = 24): Promise<TrafficBucket[]> {
+  const result = await postgres.query<{
+    hour: string;
+    requests: string;
+    errors: string;
+    avg_duration: string;
+  }>(`
+    SELECT
+      TO_CHAR(
+        TO_TIMESTAMP(timestamp / 1000) AT TIME ZONE 'UTC',
+        'YYYY-MM-DD"T"HH24:00:00"Z"'
+      ) AS hour,
+      COUNT(*) AS requests,
+      COUNT(*) FILTER (WHERE status >= 500) AS errors,
+      ROUND(AVG(duration))::int AS avg_duration
+    FROM api_request_logs
+    WHERE
+      path NOT LIKE '/api/agent%'
+      AND timestamp >= EXTRACT(EPOCH FROM NOW() - INTERVAL '${hours} hours') * 1000
+    GROUP BY hour
+    ORDER BY hour ASC
+  `);
+
+  return result.rows.map((r) => ({
+    hour: r.hour,
+    requests: Number(r.requests),
+    errors: Number(r.errors),
+    avgDuration: Number(r.avg_duration),
+  }));
+}
+
+// ── Error fingerprinting ─────────────────────────────────────────────────────
+
+export type ErrorFingerprint = {
+  errorType: string;
+  errorMessage: string;
+  path: string;
+  method: string;
+  occurrences: number;
+  firstSeen: number;
+  lastSeen: number;
+};
+
+export async function getErrorFingerprints(): Promise<ErrorFingerprint[]> {
+  const result = await postgres.query<{
+    error_type: string;
+    error_message: string;
+    path: string;
+    method: string;
+    occurrences: string;
+    first_seen: string;
+    last_seen: string;
+  }>(`
+    SELECT
+      error_type,
+      LEFT(error_message, 200) AS error_message,
+      path,
+      method,
+      COUNT(*) AS occurrences,
+      MIN(timestamp) AS first_seen,
+      MAX(timestamp) AS last_seen
+    FROM api_request_logs
+    WHERE error_type IS NOT NULL
+    GROUP BY error_type, LEFT(error_message, 200), path, method
+    ORDER BY occurrences DESC, last_seen DESC
+    LIMIT 100
+  `);
+
+  return result.rows.map((r) => ({
+    errorType: r.error_type,
+    errorMessage: r.error_message ?? "",
+    path: r.path,
+    method: r.method,
+    occurrences: Number(r.occurrences),
+    firstSeen: Number(r.first_seen),
+    lastSeen: Number(r.last_seen),
+  }));
+}
+
+// ── Endpoint Explorer — single endpoint deep-dive ───────────────────────────
+
+export type EndpointDetail = {
+  path: string;
+  method: string;
+  recentLogs: ApiRequestLog[];
+  callers: { ip: string; country: string; platform: string; browser: string; count: number }[];
+  statusBreakdown: { status: number; count: number }[];
+};
+
+export async function getEndpointDetail(
+  path: string,
+  method: string,
+  limit = 50,
+): Promise<EndpointDetail | null> {
+  const client = await postgres.connect();
+
+  try {
+    const [logsResult, callersResult, statusResult] = await Promise.all([
+      client.query<StoredLog>(
+        `SELECT * FROM api_request_logs
+         WHERE path = $1 AND method = $2
+         ORDER BY timestamp DESC LIMIT $3`,
+        [path, method, limit],
+      ),
+      client.query<{ ip: string; country: string; platform: string; browser: string; count: string }>(
+        `SELECT
+           COALESCE(ip, 'unknown') AS ip,
+           COALESCE(country, 'unknown') AS country,
+           COALESCE(platform, 'unknown') AS platform,
+           COALESCE(browser, 'unknown') AS browser,
+           COUNT(*) AS count
+         FROM api_request_logs
+         WHERE path = $1 AND method = $2
+         GROUP BY ip, country, platform, browser
+         ORDER BY count DESC LIMIT 20`,
+        [path, method],
+      ),
+      client.query<{ status: number; count: string }>(
+        `SELECT status, COUNT(*) AS count
+         FROM api_request_logs
+         WHERE path = $1 AND method = $2
+         GROUP BY status ORDER BY count DESC`,
+        [path, method],
+      ),
+    ]);
+
+    if (logsResult.rows.length === 0) return null;
+
+    return {
+      path,
+      method,
+      recentLogs: logsResult.rows.map(fromStoredLog),
+      callers: callersResult.rows.map((r) => ({
+        ip: r.ip,
+        country: r.country,
+        platform: r.platform,
+        browser: r.browser,
+        count: Number(r.count),
+      })),
+      statusBreakdown: statusResult.rows.map((r) => ({
+        status: r.status,
+        count: Number(r.count),
+      })),
+    };
+  } finally {
+    client.release();
+  }
+}
