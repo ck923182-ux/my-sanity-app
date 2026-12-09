@@ -154,26 +154,30 @@ export async function analyzeRecentApiHealth(
 
   const allLogs = await getRequestLogs();
 
-  const logs = allLogs
+  // All matching logs for this path — used to count total activity
+  const allMatchingLogs = allLogs
     .filter((log) => {
-      const normalizedLogPath =
-        resolveApiRoute(log.path) ?? log.path;
-
+      const normalizedLogPath = resolveApiRoute(log.path) ?? log.path;
       if (normalizedLogPath !== normalizedPath) return false;
       if (method && log.method !== method) return false;
-
-      // Include duplicates when they are server errors — a crash is a crash
-      // regardless of deduplication. Exclude duplicates only for non-errors.
-      if (log.isDuplicate === true && log.status < 500) return false;
-
       return true;
     })
-    .sort((a, b) => b.timestamp - a.timestamp)
+    .sort((a, b) => b.timestamp - a.timestamp);
+
+  // For health metrics: include all server errors (even duplicates),
+  // exclude duplicate successes/client-errors to avoid inflating metrics.
+  const logs = allMatchingLogs
+    .filter((log) => {
+      if (log.isDuplicate === true && log.status < 500) return false;
+      return true;
+    })
     .slice(0, AUTOMATION_WINDOW_SIZE);
 
-  if (logs.length === 0) return null;
+  if (allMatchingLogs.length === 0) return null;
 
-  const totalCalls = logs.length;
+  // Use total activity count (including duplicates) for threshold checks.
+  // This ensures 3 rapid hits count as 3, not 2 after deduplication.
+  const totalCalls = allMatchingLogs.length;
 
   const successCalls = logs.filter(
     (log) => log.status >= 200 && log.status < 400,
@@ -191,7 +195,8 @@ export async function analyzeRecentApiHealth(
     (log) => log.status >= 400 && log.status < 500,
   ).length;
 
-  const durations = logs.map((log) => log.duration);
+  const durations = (logs.length > 0 ? logs : allMatchingLogs.slice(0, AUTOMATION_WINDOW_SIZE))
+    .map((log) => log.duration);
 
   const averageDuration = Math.round(
     durations.reduce((sum, duration) => sum + duration, 0) /
@@ -244,7 +249,7 @@ export async function analyzeRecentApiHealth(
 
   return {
     path: normalizedPath,
-    method: method ?? logs[0].method,
+    method: method ?? (logs[0] ?? allMatchingLogs[0]).method,
     health,
     totalCalls,
     successCalls,
