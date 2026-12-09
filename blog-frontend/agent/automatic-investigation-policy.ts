@@ -64,23 +64,34 @@ export function evaluateAutomaticInvestigation(
   const hasSustainedLatency =
     health.averageDuration >= SLOW_API_THRESHOLD_MS;
 
+  // Always investigate once when an endpoint reaches MIN_REQUESTS —
+  // the source scanner will check for security issues (hardcoded keys etc.)
+  // even if the endpoint looks healthy on the surface.
+  const isFirstInvestigation = health.totalCalls >= MIN_REQUESTS;
+
   if (hasRecurringServerErrors) {
     return {
       shouldInvestigate: true,
-      reason: `Recurring server errors detected: ${health.serverErrorCalls} server errors with a ${health.errorRate}% server-error rate.`,
+      reason: `Recurring server errors: ${health.serverErrorCalls} errors at ${health.errorRate}% error rate.`,
     };
   }
 
   if (hasSustainedLatency) {
     return {
       shouldInvestigate: true,
-      reason: `Sustained high response time detected: ${health.averageDuration}ms average across ${health.totalCalls} requests.`,
+      reason: `Sustained high latency: ${health.averageDuration}ms average across ${health.totalCalls} requests.`,
+    };
+  }
+
+  if (isFirstInvestigation) {
+    return {
+      shouldInvestigate: true,
+      reason: `First investigation triggered after ${health.totalCalls} requests — scanning for security issues and baseline performance.`,
     };
   }
 
   return {
     shouldInvestigate: false,
-    reason:
-      "Insufficient evidence of recurring server errors or sustained high latency.",
+    reason: "Insufficient evidence of recurring server errors or sustained high latency.",
   };
 }

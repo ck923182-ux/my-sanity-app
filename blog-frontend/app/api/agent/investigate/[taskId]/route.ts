@@ -262,7 +262,34 @@ export const GET = withApiMonitoring(
         );
       }
 
-await updateIssueStatusForInvestigation(investigation.id, "investigating");
+      await updateIssueStatusForInvestigation(investigation.id, "investigating");
+
+      // Fire-and-forget email notification on completion
+      void (async () => {
+        try {
+          const { sendNotification } = await import("@/agent/notification-service");
+          const { addAuditLog } = await import("@/agent/audit-store");
+
+          await addAuditLog({
+            action: "investigation.complete",
+            actorId: "system",
+            actorEmail: "agent@system",
+            targetType: "investigation",
+            targetId: investigation.id,
+            detail: `Investigation completed for ${investigation.apiPath}`,
+            timestamp: Date.now(),
+          });
+
+          void sendNotification({
+            event: "investigation_complete",
+            apiPath: investigation.apiPath,
+            title: `AI investigation completed for ${investigation.apiPath}`,
+            detail: diagnosis.rootCause.slice(0, 300),
+            link: `${process.env.BETTER_AUTH_URL ?? ""}/agent/investigations/${investigation.id}`,
+          });
+        } catch { /* never crash */ }
+      })();
+
       return NextResponse.json({
         success: true,
         taskId,

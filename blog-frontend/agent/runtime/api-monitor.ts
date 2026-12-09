@@ -369,6 +369,22 @@ export async function monitorApi<T extends Response>(
         safeUrl.search = "";
         safeUrl.hash = "";
         await triggerAutomaticInvestigation(crashPath, safeUrl.toString());
+
+        // Send crash notification email (fire-and-forget — must not delay response)
+        void (async () => {
+          try {
+            const { sendNotification } = await import("@/agent/notification-service");
+            void sendNotification({
+              event: "server_crash",
+              apiPath: crashPath,
+              title: `Server crash on ${crashPath}`,
+              detail: error instanceof Error
+                ? `${error.name}: ${error.message.slice(0, 300)}`
+                : "An unhandled exception was thrown.",
+              link: `${process.env.BETTER_AUTH_URL ?? ""}/agent/logs`,
+            });
+          } catch { /* never crash */ }
+        })();
       }
     } catch {
       // Investigation trigger must never affect the response.
